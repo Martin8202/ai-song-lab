@@ -1,0 +1,93 @@
+from datetime import datetime
+from typing import Dict, Literal, Optional
+from pydantic import BaseModel, Field
+
+VoiceMode = Literal["none", "seed_vc", "rvc"]
+EngineName = Literal["ace_step", "jam", "lyria_import"]
+
+
+class DeliveryConfig(BaseModel):
+    engines: list[EngineName] = Field(default_factory=lambda: ["ace_step"])
+    voice_mode: VoiceMode = "none"          # none = 保留模型原唱，不換聲
+    num_candidates: int = Field(default=2, ge=1, le=5)
+    target_duration_sec: int = Field(default=120, ge=30, le=300)
+
+
+class SongBrief(BaseModel):
+    project_id: str = Field(default_factory=lambda: datetime.now().strftime("%Y%m%d_%H%M%S"))
+    recipient_role: str
+    recipient_name: str = Field(min_length=1)
+    occasion: str
+    genre: str
+    vocal_gender: Literal["男聲", "女聲", "給我驚喜"] = "男聲"
+    traits_text: str = Field(min_length=1)
+    memories_text: str = Field(min_length=1)
+    heartfelt_message: str = Field(min_length=1)
+    delivery_config: DeliveryConfig = Field(default_factory=DeliveryConfig)
+
+
+class SongLyrics(BaseModel):
+    """LLM 回傳、經人工審核後存成 lyrics.json；所有引擎都吃這一份。"""
+    title: str
+    style_prompt: str          # 英文逗號分隔 tags，給 ACE-Step / Lyria / JAM
+    bpm: int = Field(ge=50, le=200)
+    lyrics: str                # 含 [verse] [chorus] 等段落標籤的純文字
+
+
+class GenreProfile(BaseModel):
+    genre_zh: str
+    style_tags_en: str         # 5–8 個 tags：曲風、節奏、樂器、情緒（人聲與語言另外加）
+    bpm: int                   # 模型吃單一數字，不吃範圍
+    time_signature: str        # ACE-Step 格式："4" = 4/4、"3" = 3/4
+    language: Literal["zh", "yue", "en"]
+    arrangement_notes: str     # 給作詞 LLM 看的中文編曲方向
+
+
+# 寫法依據：Suno / ACE-Step 社群共識 = 曲風 + 情緒 + 具體樂器 + 人聲 + 速度，
+# 逗號分隔、5–8 個 tags 最穩（超過 10 個會互相打架）。詳見 docs/GENRE_GUIDE.md。
+GENRE_MAP: Dict[str, GenreProfile] = {g.genre_zh: g for g in [
+    GenreProfile(genre_zh="華語抒情（情歌）", bpm=74, time_signature="4", language="zh",
+                 style_tags_en="Mandopop ballad, emotional, romantic, piano-driven, string arrangement, soft drums, polished mix",
+                 arrangement_notes="主歌鋼琴分解和弦營造私密感，副歌疊加弦樂與輕鼓組，橋段收斂留白。"),
+    GenreProfile(genre_zh="華語流行", bpm=100, time_signature="4", language="zh",
+                 style_tags_en="Mandopop, upbeat, bright piano, synth pad, modern pop drums, catchy chorus, layered harmonies",
+                 arrangement_notes="明快現代流行編曲，副歌記憶點明確。"),
+    GenreProfile(genre_zh="民謠", bpm=88, time_signature="4", language="zh",
+                 style_tags_en="Mandarin indie folk, warm, nostalgic, fingerpicked acoustic guitar, subtle cello, intimate, storytelling",
+                 arrangement_notes="木吉他指彈為核心，重敘事感。"),
+    GenreProfile(genre_zh="原聲吉他", bpm=86, time_signature="4", language="zh",
+                 style_tags_en="acoustic singer-songwriter, gentle, heartfelt, clean fingerstyle guitar, light percussion, close-mic",
+                 arrangement_notes="純吉他伴奏，突出人聲呼吸感。"),
+    GenreProfile(genre_zh="R&B 節奏藍調", bpm=84, time_signature="4", language="zh",
+                 style_tags_en="Mandopop R&B, slow jam, smooth, late-night, Rhodes piano, deep bass, laid-back drums, warm analog mix",
+                 arrangement_notes="電鋼琴鋪底配切分律動，副歌加和聲層次。"),
+    GenreProfile(genre_zh="華語搖滾", bpm=128, time_signature="4", language="zh",
+                 style_tags_en="Mandarin pop rock, energetic, anthemic, overdriven electric guitars, driving live drums, big chorus",
+                 arrangement_notes="主歌推進，副歌電吉他與鼓組全開。"),
+    GenreProfile(genre_zh="古風 / 國風", bpm=80, time_signature="4", language="zh",
+                 style_tags_en="Chinese traditional pop, poetic, elegant, guzheng, dizi flute, erhu, orchestral strings, pentatonic melody",
+                 arrangement_notes="古箏竹笛融合現代弦樂，五聲音階旋律。"),
+    GenreProfile(genre_zh="粵語流行（廣東歌）", bpm=76, time_signature="4", language="yue",
+                 style_tags_en="Cantopop ballad, emotional, nostalgic, expressive piano, cinematic strings, 90s Hong Kong production",
+                 arrangement_notes="港式抒情編曲，注意粵語協音。"),
+    GenreProfile(genre_zh="饒舌 / 嘻哈", bpm=90, time_signature="4", language="zh",
+                 style_tags_en="melodic hip-hop, chill, boom bap drums, lo-fi electric piano loop, rap verses, sung hook",
+                 arrangement_notes="主歌敘事饒舌，副歌轉旋律 Hook。"),
+    GenreProfile(genre_zh="電子舞曲", bpm=124, time_signature="4", language="zh",
+                 style_tags_en="melodic EDM pop, uplifting, euphoric, shimmering synths, four-on-the-floor beat, big drop",
+                 arrangement_notes="合成器漸強鋪陳，副歌釋放能量。"),
+    GenreProfile(genre_zh="爵士", bpm=84, time_signature="4", language="zh",
+                 style_tags_en="vocal jazz, swing, intimate, romantic, upright bass, brushed drums, jazz piano, lounge",
+                 arrangement_notes="七和弦與刷鼓，微醺浪漫。"),
+    GenreProfile(genre_zh="英文流行（英文演唱）", bpm=88, time_signature="4", language="en",
+                 style_tags_en="modern pop ballad, heartfelt, warm piano, acoustic guitar, soaring chorus, polished mix",
+                 arrangement_notes="全英文填詞，歐美當代抒情曲式。"),
+]}
+
+LANGUAGE_TAG = {"zh": "singing in Mandarin Chinese", "yue": "singing in Cantonese", "en": "singing in English"}
+VOCAL_TAG = {"男聲": "male vocals", "女聲": "female vocals", "給我驚喜": ""}
+
+
+def song_vocal_gender(brief: SongBrief) -> Optional[str]:
+    """歌曲原唱性別：'male' / 'female' / None（給我驚喜＝不確定）。"""
+    return {"男聲": "male", "女聲": "female"}.get(brief.vocal_gender)

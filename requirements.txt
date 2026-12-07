@@ -1,0 +1,14 @@
+# 問卷 App + CLI
+streamlit>=1.38.0
+pydantic>=2.7.0
+PyYAML>=6.0.1
+
+# 作曲（ACE-Step via diffusers）與拆軌。torch 請依 CUDA 版本另外安裝：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+diffusers>=0.39.0
+transformers
+accelerate
+soundfile
+demucs
+
+# JAM / Seed-VC / Applio 各自有衝突的依賴，請各自 clone 到獨立資料夾與 venv（見 docs/SETUP.md）

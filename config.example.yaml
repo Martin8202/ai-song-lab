@@ -1,0 +1,30 @@
+# 複製成 config.yaml 再改（config.yaml 已在 .gitignore，不會被 commit）
+
+llm:
+  provider: "claude_code"      # claude_code | gemini_cli | antigravity | manual（皆走已訂閱的 CLI，不需 API key）
+
+engines:
+  ace_step:                    # 本機，透過 diffusers 執行（MIT）
+    model_id: "ACE-Step/acestep-v15-xl-turbo-diffusers"
+    steps: 8
+    cpu_offload: false         # true＝模型放系統 RAM、分批搬進顯卡（省顯存，但吃 RAM 約 10.5 GB）
+  jam:                         # 本機，非中國團隊；僅限非商業用途；中文支援未知（實驗）
+    repo_dir: "~/ai/jamify"
+    python: "~/ai/jamify/.venv/Scripts/python.exe"   # Linux/Mac: .venv/bin/python
+    reference_audio: "voices/jam_style_ref.wav"      # 一段想要的曲風參考音（JAM 用來定風格）
+
+voice:
+  my_gender: "male"            # 用來自動判斷是否要移一個八度
+  demucs_model: "htdemucs"
+  vocal_gain_db: 0.0
+  target_lufs: -14.0
+  seed_vc:                     # 零樣本：只要 1–30 秒你的乾聲
+    repo_dir: "~/ai/seed-vc"
+    python: "~/ai/seed-vc/.venv/Scripts/python.exe"
+    reference_audio: "voices/my_voice_ref.wav"
+    diffusion_steps: 40        # 官方建議唱歌用 30–50
+  rvc:                         # 選配：錄得到 5 分鐘以上再考慮
+    applio_dir: "~/ai/Applio"
+    python: "~/ai/Applio/.venv/Scripts/python.exe"
+    pth: "voices/my_voice.pth"
+    index: "voices/my_voice.index"

@@ -26,7 +26,24 @@ def base_style_prompt(brief: SongBrief) -> str:
 def build_lyrics_prompt(brief: SongBrief) -> str:
     g = GENRE_MAP[brief.genre]
     lang = {"zh": "台灣繁體中文", "yue": "粵語（繁體字）", "en": "英文"}[g.language]
-    return f"""你是專業詞曲製作人。依下列真實故事寫一首約 {brief.delivery_config.target_duration_sec} 秒的專屬歌曲。
+    dur = brief.delivery_config.target_duration_sec
+    structure = (
+        g.structure_hint.format(recipient_name=brief.recipient_name)
+        if g.structure_hint
+        else (
+            f"[intro] 前奏器樂鋪陳 → [verse] 特質與反差 → [pre-chorus] 情緒鋪墊 → "
+            f"[chorus] 情感核心與場合 → [verse] 依時間軸寫回憶 → [pre-chorus] → "
+            f"[chorus] → [bridge] 心底的話 → [outro] 溫柔點出名字「{brief.recipient_name}」"
+        )
+    )
+    budget_note = (
+        f"全曲中文字數建議控制在約 {int(dur * 1.3)}–{int(dur * 1.9)} 字（不含段落標籤與括號和聲，預留呼吸與過門空間）。"
+        if g.language in ("zh", "yue")
+        else ""
+    )
+    rule_line_len = g.chars_per_line or "同段對句字數差 ±2 字內，每句字數精煉對稱，好唱不趕拍。"
+    rule_brackets = g.lyric_rules or "歌詞內不要加括號註解或編號。"
+    return f"""你是專業詞曲製作人。依下列真實故事寫一首約 {dur} 秒的專屬歌曲。
 
 【對象與場合】對象：{brief.recipient_role}（名字：{brief.recipient_name}）；場合：{brief.occasion}
 【曲風】{g.genre_zh}，{g.bpm} BPM。編曲方向：{g.arrangement_notes}
@@ -38,15 +55,15 @@ def build_lyrics_prompt(brief: SongBrief) -> str:
 3. 心底的話：{brief.heartfelt_message}
 
 【段落】依序使用這些標籤（小寫英文、方括號）：
-[verse] 特質與反差 → [chorus] 情感核心與場合 → [verse] 依時間軸寫回憶 → [chorus] → [bridge] 心底的話 → [outro] 溫柔點出名字「{brief.recipient_name}」
+{structure}
 
 【規則】
-1. 歌詞用自然道地的{lang}，不硬湊韻、不用無意義語助詞。
-2. 同段對句字數差 ±2 字內，好唱不趕拍。
-3. 歌詞內不要加括號註解或編號。
+1. 歌詞用自然道地的{lang}，不硬湊韻、不用生硬湊字語助詞。
+2. {rule_line_len}{budget_note}
+3. {rule_brackets}
 
 【輸出】只輸出一個 JSON 物件，不要任何其他文字：
-{{"title": "歌名", "style_prompt": "英文逗號分隔 tags，以此為基礎微調：{base_style_prompt(brief)}", "bpm": {g.bpm}, "lyrics": "[verse]\\n第一句\\n..."}}
+{{"title": "歌名", "style_prompt": "英文逗號分隔 tags，以此為基礎微調：{base_style_prompt(brief)}", "bpm": {g.bpm}, "lyrics": "[intro]\\n...\\n[verse]\\n第一句\\n..."}}
 """
 
 

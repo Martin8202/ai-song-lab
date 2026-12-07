@@ -9,10 +9,11 @@
 2. **5–8 個 tags 最穩**。超過 10 個，互相矛盾的描述（如 lo-fi ＋ loud drums）會被模型平均成一團。
 3. **樂器要具體**：寫 `Rhodes piano`、`fingerpicked acoustic guitar`，不寫「溫暖的樂器」。
 4. **BPM 給單一數字**。ACE-Step 的 `bpm` 參數只吃整數，範圍沒用。
+   調性可選填 `keyscale`（如 `Eb major`），ACE-Step 會照著生成；不填就交給模型。
 5. **中文歌要明講語言**：只寫 Mandopop 不夠，要加 `singing in Mandarin Chinese`；粵語寫 `singing in Cantonese`。
 6. **人聲另外加**：`male vocals` / `female vocals`，程式依問卷第 4 步自動補上。
-7. **歌詞段落用標籤**：`[verse]` `[chorus]` `[bridge]` `[outro]`。ACE-Step 文件用小寫；Suno、Lyria 大小寫都接受。
-8. **ACE-Step 特有技巧**：拉長音可寫成重複字母（如 `heeere`），括號內文字會被當成和聲，全大寫會唱得比較用力。
+7. **歌詞段落用標籤**：`[intro]` `[verse]` `[pre-chorus]` `[chorus]` `[bridge]` `[outro]`。ACE-Step 文件用小寫；Suno、Lyria 大小寫都接受。
+8. **ACE-Step 特有技巧**：拉長音可寫成重複字母（如 `heeere`），括號內文字會被當成和聲／R&B Ad-libs（如 `(hmm... oh yeah...)`），全大寫會唱得比較用力。
 
 ## 各曲風對照
 
@@ -22,7 +23,7 @@
 | 華語流行 | 100 | 明亮鋼琴、合成器、現代鼓組 |
 | 民謠 | 88 | 指彈木吉他、大提琴 |
 | 原聲吉他 | 86 | 指彈吉他、輕打擊 |
-| R&B | 84 | Rhodes 電鋼琴、深沉貝斯、慵懶鼓 |
+| R&B | 70（E♭ 大調） | 柔和紮實鼓組＋彈指（finger snaps）＋鼓邊（rimshot）、溫暖 sub-bass、柔和 Rhodes 電鋼琴、貼耳氣聲＋R&B 轉音與 Ad-libs、副歌多層和聲、溫暖類比混音 |
 | 華語搖滾 | 128 | 破音電吉他、現場鼓 |
 | 古風 | 80 | 古箏、笛、二胡、弦樂 |
 | 粵語流行 | 76 | 鋼琴、電影感弦樂、90 年代港式製作 |

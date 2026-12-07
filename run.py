@@ -5,6 +5,7 @@
   python run.py projects/<專案> --engines ace_step jam --voice seed_vc
   python run.py projects/<專案> --import-lyria ~/Downloads/song.mp3 --voice none
   python run.py projects/<專案> --voice-only                  # 不重新作曲，只對 raw/ 既有檔案換聲
+  python run.py projects/<專案> --voice-only --voice none --enhance-mix  # 原唱經 Demucs 拆軌精修混音
 """
 import argparse
 from datetime import datetime
@@ -24,6 +25,8 @@ def main() -> None:
     ap.add_argument("--voice", choices=["none", "seed_vc", "rvc"])
     ap.add_argument("--shift", type=int, help="手動指定移調半音數（預設依男女聲自動判斷）")
     ap.add_argument("--voice-only", action="store_true")
+    ap.add_argument("--enhance-mix", action="store_true", help="voice=none 時也經 Demucs 拆軌套用精修混音（輸出 *_none_mix.wav）")
+    ap.add_argument("--mix-preset", choices=["off", "rnb_polish"], help="覆寫混音預設組（off 或 rnb_polish）")
     ap.add_argument("--config", type=Path, default=Path("config.yaml"))
     a = ap.parse_args()
 
@@ -53,10 +56,15 @@ def main() -> None:
 
     mode = a.voice or brief.delivery_config.voice_mode
     shift = a.shift if a.shift is not None else auto_shift(brief, cfg)
+    voice_cfg = dict(cfg["voice"])
+    if a.mix_preset is not None:
+        voice_cfg["mix_preset"] = a.mix_preset
+    enhance_mix = True if a.enhance_mix else bool(voice_cfg.get("mix_enhance_on_none", False))
+    mix_tag = voice_cfg.get("mix_preset", "rnb_polish") if (mode != "none" or enhance_mix) else "loudnorm"
     finals = []
     for r in raws:
-        print(f"▶ 後製：{r.name}（換聲={mode}，移調={shift}）")
-        finals.append(voice_pipeline.run(r, final_dir, mode, cfg["voice"], shift))
+        print(f"▶ 後製：{r.name}（換聲={mode}，移調={shift}，混音={mix_tag}）")
+        finals.append(voice_pipeline.run(r, final_dir, mode, voice_cfg, shift, enhance_mix=enhance_mix))
 
     append_compare(a.project / "compare.md", finals)
     print("✔ 完成，請到 compare.md 打分數：")

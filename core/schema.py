@@ -41,6 +41,10 @@ class GenreProfile(BaseModel):
     time_signature: str        # ACE-Step 格式："4" = 4/4、"3" = 3/4
     language: Literal["zh", "yue", "en"]
     arrangement_notes: str     # 給作詞 LLM 看的中文編曲方向
+    keyscale: Optional[str] = None        # ACE-Step 調性，如 "Eb major"；None＝交給模型決定
+    structure_hint: Optional[str] = None  # 曲風專屬段落順序（None＝套用通用段落）
+    chars_per_line: Optional[str] = None  # 每句字數與對偶對稱限制（None＝套用通用規則）
+    lyric_rules: Optional[str] = None     # 曲風專屬寫詞補充規則（如 R&B 括號 Ad-libs／和聲）
 
 
 # 寫法依據：Suno / ACE-Step 社群共識 = 曲風 + 情緒 + 具體樂器 + 人聲 + 速度，
@@ -58,9 +62,38 @@ GENRE_MAP: Dict[str, GenreProfile] = {g.genre_zh: g for g in [
     GenreProfile(genre_zh="原聲吉他", bpm=86, time_signature="4", language="zh",
                  style_tags_en="acoustic singer-songwriter, gentle, heartfelt, clean fingerstyle guitar, light percussion, close-mic",
                  arrangement_notes="純吉他伴奏，突出人聲呼吸感。"),
-    GenreProfile(genre_zh="R&B 節奏藍調", bpm=84, time_signature="4", language="zh",
-                 style_tags_en="Mandopop R&B, slow jam, smooth, late-night, Rhodes piano, deep bass, laid-back drums, warm analog mix",
-                 arrangement_notes="電鋼琴鋪底配切分律動，副歌加和聲層次。"),
+    # 依使用者喜歡的參考曲分析（2026-12-07）：約 64 BPM 半拍感、E♭ 大調、鼓與人聲同量、和聲樂器精簡、音色清脆
+    # 第 2 次調整：使用者覺得不夠溫暖、想稍快 → 70 BPM，去掉 crisp hi-hats，加回 Rhodes 與 warm analog
+    # 第 3 次調整：補齊 finger snaps / rimshot / R&B runs & ad-libs / 副歌和聲與句長／段落控制
+    GenreProfile(
+        genre_zh="R&B 節奏藍調", bpm=70, time_signature="4", language="zh", keyscale="Eb major",
+        style_tags_en=(
+            "contemporary Mandopop R&B, warm tender slow jam, mellow Rhodes electric piano, "
+            "soft punchy drums with finger snaps and rimshot, warm sub-bass, "
+            "breathy close-mic vocals with R&B vocal runs and ad-libs, layered chorus harmonies, warm analog mix"
+        ),
+        arrangement_notes=(
+            "柔和紮實的鼓組搭配彈指（finger snaps）與鼓邊敲擊（rimshot）、溫暖 sub-bass 為骨幹，"
+            "Rhodes 電鋼琴柔和鋪底；主歌貼耳氣聲輕唱、中低音域，副歌疊加 R&B 轉音（runs）、即興 Ad-libs 與多層和聲。"
+        ),
+        structure_hint=(
+            "[intro] 前奏（僅寫 1 行輕柔英文／氣聲括號 Ad-libs 建立律動，如 (hmm... oh yeah...)） → "
+            "[verse] 主歌一（4 行，特質與反差） → [pre-chorus] 導歌（2 行，推升情緒） → "
+            "[chorus] 副歌（4 行，情感核心與場合，句尾可搭括號和聲） → "
+            "[verse] 主歌二（4 行，依時間軸寫回憶） → [pre-chorus] 導歌（2 行） → "
+            "[chorus] 副歌（4 行，情感與轉音推高） → [bridge] 橋段留白（2–4 行，心底的話＋氣聲轉音） → "
+            "[outro] 尾奏（溫柔點出名字「{recipient_name}」，以輕聲括號 Ad-libs 收尾）"
+        ),
+        chars_per_line=(
+            "70 BPM 慢板 R&B 下，中文每句控制在 7–11 字（副歌記憶句可 6–10 字），"
+            "同段對偶句字數差嚴格控制在 ±1–2 字內，每段行數固定對稱，避免字數過密導致開源模型咬字跑拍或吞字。"
+        ),
+        lyric_rules=(
+            "允許並鼓勵在 [intro]、[bridge]、[outro] 或 [chorus] 句尾加入少量自然英文／氣聲小括號 R&B Ad-libs 與和聲"
+            "（例如 `(hmm... oh yeah...)`、`(ooh, baby...)`、`(yeah...)`），ACE-Step 會將小括號內容唱成背景和聲／襯音；"
+            "但嚴禁寫中文說明註解（如 `(主歌)`、`(輕唱)`）或行號。"
+        ),
+    ),
     GenreProfile(genre_zh="華語搖滾", bpm=128, time_signature="4", language="zh",
                  style_tags_en="Mandarin pop rock, energetic, anthemic, overdriven electric guitars, driving live drums, big chorus",
                  arrangement_notes="主歌推進，副歌電吉他與鼓組全開。"),

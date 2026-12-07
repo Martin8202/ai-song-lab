@@ -28,7 +28,7 @@ def ace_step(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict) -> lis
         audio = pipe(
             prompt=lyr.style_prompt, lyrics=lyr.lyrics, vocal_language=lang,
             audio_duration=float(brief.delivery_config.target_duration_sec),
-            bpm=lyr.bpm, timesignature=g.time_signature,
+            bpm=lyr.bpm, timesignature=g.time_signature, keyscale=g.keyscale,
             num_inference_steps=cfg.get("steps", 8),
             generator=torch.Generator("cpu").manual_seed(i),
         ).audios

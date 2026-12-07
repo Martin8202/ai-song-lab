@@ -18,6 +18,14 @@ voice:
   demucs_model: "htdemucs"
   vocal_gain_db: 0.0
   target_lufs: -14.0
+  mix_preset: "rnb_polish"     # rnb_polish（人聲低切/去齒音/去毛邊/殘響＋伴奏避讓）| off（僅音量平衡）
+  mix_enhance_on_none: false   # true＝voice=none 時也用 Demucs 拆軌精修混音（或 CLI 加 --enhance-mix）
+  vocal_highpass_hz: 80        # 人聲高通濾波（切除低頻隆隆聲）
+  deesser_intensity: 0.4       # 去齒音強度（0.0–1.0；0 為關閉）
+  vocal_harsh_cut_db: -2.5     # 5.5kHz（4–8kHz 區段）AI 金屬毛邊衰減 dB
+  inst_carve_db: -2.0          # 伴奏 2kHz（1–3kHz 區段）微幅避讓 dB，讓主唱貼耳
+  reverb_wet: 0.12             # 人聲空間殘響乾濕比（0.0–1.0；預設並聯濾波 aecho）
+  reverb_ir: ""                # 選填：掛載 Plate/Room IR .wav 路徑，填入後自動改走 afir 卷積殘響
   seed_vc:                     # 零樣本：只要 1–30 秒你的乾聲
     repo_dir: "~/ai/seed-vc"
     python: "~/ai/seed-vc/.venv/Scripts/python.exe"

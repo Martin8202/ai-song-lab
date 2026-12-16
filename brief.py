@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, parse_lyrics_json
+from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, lint_lyrics, parse_lyrics_json
 from core.schema import GENRE_MAP, DeliveryConfig, SongBrief, SongLyrics
 
 SECTION = re.compile(r"^##[^\n]*[（(](\w+)[）)][ \t]*\n(.*?)(?=^##[^#]|\Z)", re.M | re.S)
@@ -64,9 +64,17 @@ def cmd_lyrics(project: Path, provider: str, force: bool) -> None:
 
 def cmd_approve(project: Path) -> None:
     lyr = SongLyrics.model_validate(read_md_sections((project / "lyrics.md").read_text(encoding="utf-8")))
+    brief_file = project / "brief.json"
+    brief = SongBrief.model_validate_json(brief_file.read_text(encoding="utf-8")) if brief_file.exists() else None
+    if brief is not None:
+        warns = lint_lyrics(brief, lyr)
+        if warns:
+            print("⚠ 歌詞格式檢查提醒（不阻斷存檔，建議視情況微調）：")
+            for w in warns:
+                print(f"  - {w}")
     (project / "lyrics.json").write_text(lyr.model_dump_json(indent=2), encoding="utf-8")
     print(f"✔ 已存成 lyrics.json，接著執行：python run.py \"{project}\"")
-    if "lyria_import" in SongBrief.model_validate_json((project / "brief.json").read_text(encoding="utf-8")).delivery_config.engines:
+    if brief is not None and "lyria_import" in brief.delivery_config.engines:
         print("Lyria：到 Gemini app「建立音樂」貼上歌名、Style Prompt、歌詞，下載後 python run.py <資料夾> --import-lyria <檔案>")
 
 

@@ -3,7 +3,7 @@ from typing import Dict, Literal, Optional
 from pydantic import BaseModel, Field
 
 VoiceMode = Literal["none", "seed_vc", "rvc"]
-EngineName = Literal["ace_step", "jam", "lyria_import"]
+EngineName = Literal["ace_step", "comfyui_ace", "comfyui_minimax", "jam", "lyria_import"]
 
 
 class DeliveryConfig(BaseModel):
@@ -64,34 +64,30 @@ GENRE_MAP: Dict[str, GenreProfile] = {g.genre_zh: g for g in [
                  arrangement_notes="純吉他伴奏，突出人聲呼吸感。"),
     # 依使用者喜歡的參考曲分析（2026-12-07）：約 64 BPM 半拍感、E♭ 大調、鼓與人聲同量、和聲樂器精簡、音色清脆
     # 第 2 次調整：使用者覺得不夠溫暖、想稍快 → 70 BPM，去掉 crisp hi-hats，加回 Rhodes 與 warm analog
-    # 第 3 次調整：補齊 finger snaps / rimshot / R&B runs & ad-libs / 副歌和聲與句長／段落控制
+    # 第 4 次調整（2026-12-08，plan-competitor-insights）：v3–v6 實測 contemporary/punchy/finger snaps 會讓音色變亮，
+    # 改為溫暖系核心詞；段落改為競品高完成度結構（Verse1–3／Chorus×3／Outro、每段 6 行、8–12 字、單一押韻、不用括號）
     GenreProfile(
         genre_zh="R&B 節奏藍調", bpm=70, time_signature="4", language="zh", keyscale="Eb major",
         style_tags_en=(
-            "contemporary Mandopop R&B, warm tender slow jam, mellow Rhodes electric piano, "
-            "soft punchy drums with finger snaps and rimshot, warm sub-bass, "
-            "breathy close-mic vocals with R&B vocal runs and ad-libs, layered chorus harmonies, warm analog mix"
+            "Mandopop R&B ballad, cozy analog mix, mellow Rhodes electric piano, warm deep bass, "
+            "intimate close-mic Mandarin vocal, lush warm harmonies in chorus"
         ),
         arrangement_notes=(
-            "柔和紮實的鼓組搭配彈指（finger snaps）與鼓邊敲擊（rimshot）、溫暖 sub-bass 為骨幹，"
-            "Rhodes 電鋼琴柔和鋪底；主歌貼耳氣聲輕唱、中低音域，副歌疊加 R&B 轉音（runs）、即興 Ad-libs 與多層和聲。"
+            "溫暖類比質感：Rhodes 電鋼琴柔和鋪底、溫暖低音為骨幹、鼓組退到背景；"
+            "人聲貼耳近錄、中低音域輕唱，副歌疊加溫暖和聲。"
         ),
         structure_hint=(
-            "[intro] 前奏（僅寫 1 行輕柔英文／氣聲括號 Ad-libs 建立律動，如 (hmm... oh yeah...)） → "
-            "[verse] 主歌一（4 行，特質與反差） → [pre-chorus] 導歌（2 行，推升情緒） → "
-            "[chorus] 副歌（4 行，情感核心與場合，句尾可搭括號和聲） → "
-            "[verse] 主歌二（4 行，依時間軸寫回憶） → [pre-chorus] 導歌（2 行） → "
-            "[chorus] 副歌（4 行，情感與轉音推高） → [bridge] 橋段留白（2–4 行，心底的話＋氣聲轉音） → "
-            "[outro] 尾奏（溫柔點出名字「{recipient_name}」，以輕聲括號 Ad-libs 收尾）"
+            "[Verse 1] 主歌一（特質與反差） → [Chorus] 副歌（情感核心與場合） → "
+            "[Verse 2] 主歌二（依時間軸寫回憶） → [Chorus] → "
+            "[Verse 3] 主歌三（心底的話） → [Chorus] → "
+            "[Outro] 尾奏（溫柔點出名字「{recipient_name}」）。三段 [Chorus] 歌詞相同。"
         ),
         chars_per_line=(
-            "70 BPM 慢板 R&B 下，中文每句控制在 7–11 字（副歌記憶句可 6–10 字），"
-            "同段對偶句字數差嚴格控制在 ±1–2 字內，每段行數固定對稱，避免字數過密導致開源模型咬字跑拍或吞字。"
+            "每段固定 6 行（[Outro] 可 2–4 行），每行 8–12 個中文字，"
+            "每段維持單一押韻（同一段的行尾押同一個韻），讓各類音樂模型都容易唱出穩定律動。"
         ),
         lyric_rules=(
-            "允許並鼓勵在 [intro]、[bridge]、[outro] 或 [chorus] 句尾加入少量自然英文／氣聲小括號 R&B Ad-libs 與和聲"
-            "（例如 `(hmm... oh yeah...)`、`(ooh, baby...)`、`(yeah...)`），ACE-Step 會將小括號內容唱成背景和聲／襯音；"
-            "但嚴禁寫中文說明註解（如 `(主歌)`、`(輕唱)`）或行號。"
+            "只用上述乾淨段落標籤，主副歌內嚴禁任何括號、Ad-libs、中文演奏指示或行號。"
         ),
     ),
     GenreProfile(genre_zh="華語搖滾", bpm=128, time_signature="4", language="zh",

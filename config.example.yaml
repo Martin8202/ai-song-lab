@@ -5,9 +5,38 @@ llm:
 
 engines:
   ace_step:                    # 本機，透過 diffusers 執行（MIT）
-    model_id: "ACE-Step/acestep-v15-xl-turbo-diffusers"
-    steps: 8
-    cpu_offload: false         # true＝模型放系統 RAM、分批搬進顯卡（省顯存，但吃 RAM 約 10.5 GB）
+    quality: "draft"           # draft（快速抽卡，turbo 8 步）| studio（高步數精修，sft 50 步）
+    seed: null                 # null＝每次隨機（會印出種子方便復現）；填整數＝固定種子起點（seed + i）
+    presets:
+      draft:
+        model_id: "ACE-Step/acestep-v15-xl-turbo-diffusers"
+        steps: 8
+        guidance_scale: 1.0
+        shift: 3.0
+        cpu_offload: false     # 16GB 顯卡放得下整套 turbo；顯存不足時改 true
+      studio:
+        model_id: "ACE-Step/acestep-v15-xl-sft-diffusers"
+        steps: 50
+        guidance_scale: 5.5     # 實測 5.5–6.0 最佳；正式出音建議改用下方 comfyui_ace（含 4B LM）
+        shift: 3.0
+        cpu_offload: true      # 非 turbo 開 CFG 為 batch=2，預設 offload 保護 16GB 顯卡防卡死
+  comfyui_ace:                 # studio 推薦：本機 ComfyUI（需先啟動）跑 XL SFT＋4B LM 規劃結構
+    url: "http://127.0.0.1:8188"
+    unet: "acestep_v1.5_xl_sft_bf16.safetensors"
+    steps: 50
+    guidance_scale: 5.5        # KSampler 的 cfg（5.5–6.0）
+    text_cfg_scale: 2.0        # Text Encoder／LM 的 cfg_scale（2.0–2.5，拉高旋律會僵）— 兩組不可混淆
+    shift: 3.0
+    seed: null
+    timeout_sec: 1800
+  comfyui_minimax:             # 本機 ComfyUI 跑 MiniMax Music 3（Community License：商用要在介面標示 MiniMax-Music3）
+    url: "http://127.0.0.1:8188"
+    steps: 30
+    guidance_scale: 1.7        # KSampler cfg（官方範本值）
+    text_cfg_scale: 1.7        # 8B LM 的 cfg_scale
+    seed: null
+    caption: ""                # 空白＝依曲風自動組三段式描述；可整段自填
+    timeout_sec: 2400
   jam:                         # 本機，非中國團隊；僅限非商業用途；中文支援未知（實驗）
     repo_dir: "~/ai/jamify"
     python: "~/ai/jamify/.venv/Scripts/python.exe"   # Linux/Mac: .venv/bin/python

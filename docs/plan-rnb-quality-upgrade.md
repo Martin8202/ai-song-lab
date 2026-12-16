@@ -1,6 +1,6 @@
 # 華語 R&B 商業質感升級計畫（ai-song-lab）
 
-> 狀態：**Phase 1 & Phase 2 已完成並通過單元＋離線 FFmpeg 驗證（2026-12-07）**（與原計畫一致，無偏差；待人耳聽感實測後再推進 Phase 3–5）
+> 狀態：**Phase 1、Phase 2、Phase 3（Stage A）與歌詞 Linter（Stage C）已完成並通過單元＋三曲風漸進式真機驗證（2026-12-08）**；Phase 4（`matchering`）與 Phase 5（局部重繪）依決策暫緩。
 
 ---
 
@@ -122,9 +122,14 @@
 - **新增設定 / CLI**：`mix_preset`、`mix_enhance_on_none`、`vocal_highpass_hz`、`deesser_intensity`、`vocal_harsh_cut_db`、`inst_carve_db`、`reverb_wet`、`reverb_ir`；CLI `--enhance-mix`、`--mix-preset {off,rnb_polish}`。
 - **驗證指令**：`python -B tests/test_core.py` 及 `python -B run.py projects/<專案> --voice-only --voice none --enhance-mix`
 
-### Phase 3：生成品質模式（`draft` vs `studio`）與超參／Seed 控制（待聽感確認後實作）
+### Phase 3（Stage A）：生成品質模式（`draft` vs `studio`）與超參／Seed／防卡死保護（已完成並通過三曲風真機驗證 2026-12-08）
 - **修改檔案**：`config.example.yaml`、`core/music_engine.py`、`run.py`、`tests/test_core.py`
-- **預定設計**：新增 `quality: draft | studio`（`studio` 採用 `ACE-Step/acestep-v15-xl-sft-diffusers`、50 steps、`guidance_scale=7.0`、`shift=3.0`、保守預設 `cpu_offload: true`），CLI 新增 `--quality`、`--steps`、`--cfg`、`--ace-shift`（避開既有移調 `--shift`）、`--seed`、`--cpu-offload`，檔名含模式與 seed 避免覆寫抽卡。
+- **實作內容**：
+  - 新增 `DEFAULT_ACE_PRESETS` 與 `resolve_ace_config()`，支援 `quality: draft | studio`（`studio` 為 `ACE-Step/acestep-v15-xl-sft-diffusers`、50 steps、`guidance_scale=7.0`、`shift=3.0`、`cpu_offload=True`），向後相容舊版扁平 `config.yaml`。
+  - CLI 新增 `--quality`、`--steps`、`--cfg`、`--ace-shift`、`--seed`、`--cpu-offload / --no-cpu-offload`，檔名含模式與 seed（`ace_step_<quality>_s<seed>_<n>.wav`）。
+  - 防卡死保護：常駐 `pipe.vae.enable_tiling()`、捕捉 `OutOfMemoryError`/`MemoryError` 優雅中止、`finally` 強制 `del pipe` + `gc.collect()` + `torch.cuda.empty_cache()`、每首產出即印 VRAM 峰值與系統 RAM 用量。
+- **與原計畫偏差**：實作時同步補齊 Stage C 歌詞格式防呆 Linter（`core/lyrics_engine.py` 的 `lint_lyrics()` 與 `brief.py approve` 非阻斷警告），並實測發現本機背景常用 ~20 GB RAM，30s `studio` 開 `cpu_offload=True` 會吃滿系統 RAM（僅剩 0.28 GB），而 60s `studio` 用 `--no-cpu-offload` 僅佔 VRAM 12.23 GB 且系統 RAM 保留 10.48 GB 可用。
+- **驗證結果**：15 項單元測試全過；古風 30s (`draft`)、R&B 30s (`studio`, offload=True)、華語抒情 60s (`studio`, offload=False) 均正常產出 48 kHz 立體聲 WAV。
 
 ### Phase 4：參考軌母帶對齊（`matchering` + `--master-ref`）（待聽感確認後實作）
 - **修改檔案**：`requirements.txt`（僅註解提示選配）、`core/voice_pipeline.py`、`config.example.yaml`、`run.py`、`tests/test_core.py`

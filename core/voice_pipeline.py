@@ -22,6 +22,19 @@ def _ffmpeg(*args: str) -> None:
     subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True)
 
 
+def make_preview(src: Path, out_dir: Path, seconds: float = 60.0, start: float = 0.0) -> Path:
+    """從無損成品切試聽：48kHz／128k 立體聲 MP3、64 碼隨機檔名，並剝除所有 metadata（防歌詞從 ID3 外洩）。
+    保留 Xing 標頭讓長度精準為 60.000s；它只含編碼器名稱，不含任何使用者資料。"""
+    import secrets
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dst = out_dir / f"{secrets.token_hex(32)}.mp3"
+    _ffmpeg("-ss", f"{start:.3f}", "-i", str(src), "-t", f"{seconds:.3f}",
+            "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-fflags", "+bitexact", "-flags:a", "+bitexact", "-id3v2_version", "0", "-write_id3v1", "0",
+            "-ac", "2", "-ar", "48000", "-c:a", "libmp3lame", "-b:a", "128k", str(dst))
+    return dst
+
+
 def separate(src: Path, work: Path, model: str = "htdemucs") -> tuple[Path, Path]:
     subprocess.run([sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", model, "-o", str(work), str(src)],
                    check=True)

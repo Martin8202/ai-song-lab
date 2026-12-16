@@ -1,4 +1,5 @@
 """不需 GPU 的自我檢查：python -m pytest tests  或  python tests/test_core.py"""
+import argparse
 import json
 import re
 import shutil
@@ -13,9 +14,10 @@ sys.path.insert(0, str(ROOT))
 from pydantic import ValidationError  # noqa: E402
 
 import core.voice_pipeline as voice_pipeline  # noqa: E402
+import run as run_cli  # noqa: E402
 from brief import brief_from_md, lyrics_to_md, read_md_sections  # noqa: E402
-from core.lyrics_engine import base_style_prompt, build_lyrics_prompt, parse_lyrics_json  # noqa: E402
-from core.music_engine import naive_word_timing  # noqa: E402
+from core.lyrics_engine import base_style_prompt, build_lyrics_prompt, lint_lyrics, merge_short_lines, parse_lyrics_json  # noqa: E402
+from core.music_engine import build_comfy_prompt, build_minimax_prompt, minimax_caption, minimax_lyrics, naive_word_timing, resolve_ace_config  # noqa: E402
 from core.schema import GENRE_MAP, SongBrief, SongLyrics  # noqa: E402
 from core.voice_pipeline import auto_semitone_shift, mix, pitch_shift  # noqa: E402
 
@@ -98,17 +100,21 @@ def test_rnb_tags_and_lyrics_rules():
     rnb = GENRE_MAP["R&B 節奏藍調"]
     tags = [t.strip() for t in rnb.style_tags_en.split(",")]
     assert 4 <= len(tags) <= 8
-    for kw in ("Rhodes", "finger snaps", "rimshot", "sub-bass", "R&B vocal runs and ad-libs", "harmonies"):
+    for kw in ("cozy analog mix", "mellow Rhodes electric piano", "warm deep bass", "lush warm harmonies in chorus"):
         assert kw in rnb.style_tags_en, kw
+    for bad in ("contemporary", "punchy", "crisp", "clean studio mix", "wind chimes"):
+        assert bad not in rnb.style_tags_en, bad
 
     p_rnb = build_lyrics_prompt(BRIEF)
-    for kw in ("[intro]", "[pre-chorus]", "(hmm... oh yeah...)", "7–11 字", "156–228 字"):
+    for kw in ("[Verse 1]", "[Verse 3]", "[Outro]", "每段固定 6 行", "8–12 個中文字", "單一押韻", "嚴禁任何括號"):
         assert kw in p_rnb, kw
+    assert "[intro]" not in p_rnb and "oh yeah" not in p_rnb
+    # BPM 與調性同時寫進 style prompt 文字（與數值參數一致）
+    assert "70 BPM" in base_style_prompt(BRIEF) and "Eb major" in base_style_prompt(BRIEF)
 
     p_other = build_lyrics_prompt(BRIEF.model_copy(update={"genre": "古風 / 國風"}))
     assert "[intro]" in p_other and "[pre-chorus]" in p_other
     assert "不要加括號註解或編號" in p_other
-    assert "oh yeah" not in p_other
 
 
 def _ffprobe_audio(path: Path) -> tuple[int, int, float]:
@@ -184,6 +190,132 @@ def test_voice_run_none_vs_enhance_mix():
             assert p_none.exists()
         finally:
             voice_pipeline.separate = orig_separate
+
+
+def test_resolve_ace_config_presets_legacy_and_cli():
+    import yaml
+
+    cfg_example = yaml.safe_load((ROOT / "config.example.yaml").read_text(encoding="utf-8"))["engines"]["ace_step"]
+    # 1. 預設 draft
+    d = resolve_ace_config(cfg_example)
+    assert d["quality"] == "draft" and d["steps"] == 8 and d["guidance_scale"] == 1.0 and d["cpu_offload"] is False
+    assert isinstance(d["seed"], int)
+
+    # 2. 切到 studio + CLI 覆寫
+    args = argparse.Namespace(quality="studio", steps=40, cfg=6.5, ace_shift=2.5, seed=1234, cpu_offload=True)
+    merged = run_cli.apply_ace_cli_overrides(cfg_example, args)
+    s = resolve_ace_config(merged)
+    assert s["quality"] == "studio" and "xl-sft" in s["model_id"]
+    assert s["steps"] == 40 and s["guidance_scale"] == 6.5 and s["shift"] == 2.5
+    assert s["seed"] == 1234 and s["cpu_offload"] is True
+
+    # 3. 向後相容舊版扁平 config.yaml（無 presets）
+    legacy = {"model_id": "ACE-Step/acestep-v15-xl-turbo-diffusers", "steps": 10, "cpu_offload": True}
+    ld = resolve_ace_config(legacy)
+    assert ld["quality"] == "draft" and ld["steps"] == 10 and ld["cpu_offload"] is True
+    # 舊版 config 搭 CLI --quality studio 仍應自動帶入 studio 預設模型與 offload
+    ls = resolve_ace_config(run_cli.apply_ace_cli_overrides(
+        legacy, argparse.Namespace(quality="studio", steps=None, cfg=None, ace_shift=None, seed=7, cpu_offload=None)
+    ))
+    assert ls["quality"] == "studio" and "xl-sft" in ls["model_id"] and ls["steps"] == 50 and ls["cpu_offload"] is True
+
+    # 4. 非法參數防呆
+    for bad in ({"quality": "ultra"}, {"quality": "draft", "_cli_overrides": {"steps": 0}},
+                {"quality": "studio", "_cli_overrides": {"guidance_scale": 0.5}}):
+        try:
+            resolve_ace_config(bad)
+            assert False, bad
+        except ValueError:
+            pass
+
+
+def _rnb_block(tag: str, n: int = 6) -> str:
+    return f"[{tag}]\n" + "\n".join(["你在海邊笑得很溫柔呀"] * n) + "\n\n"
+
+
+def test_lint_lyrics_rnb_and_other_genres():
+    good_rnb = SongLyrics(
+        title="海風", style_prompt="Mandopop R&B ballad, 70 BPM", bpm=70,
+        lyrics=(_rnb_block("Verse 1") + _rnb_block("Chorus") + _rnb_block("Verse 2") + _rnb_block("Chorus")
+                + _rnb_block("Verse 3") + _rnb_block("Chorus") + _rnb_block("Outro", 2)),
+    )
+    full_song = BRIEF.model_copy(update={"delivery_config": BRIEF.delivery_config.model_copy(update={"target_duration_sec": 210})})
+    assert lint_lyrics(full_song, good_rnb) == []
+    assert "太長" in "\n".join(lint_lyrics(full_song, SongLyrics(title="短", style_prompt="x", bpm=70, lyrics=_rnb_block("Verse 1"))))
+
+    bad_rnb = SongLyrics(
+        title="失衡", style_prompt="R&B, 84 BPM", bpm=70,
+        lyrics=(
+            "[intro]\n(hmm... oh yeah...)\n\n"
+            "[Verse 1]\n這是一句超級無敵霹靂長而且一定會讓模型吞字的中文歌詞\n短句\n"
+        ),
+    )
+    joined = "\n".join(lint_lyrics(BRIEF, bad_rnb))
+    assert "[intro] 不在 R&B 標準結構內" in joined
+    assert "含括號" in joined
+    assert "建議 ≤ 12 字" in joined
+    assert "規範每行 8–12 字" in joined
+    assert "有 2 行（R&B 規範每段 6 行）" in joined
+    assert "缺少必要段落標籤 [chorus]" in joined
+    assert "84 BPM，但 bpm 欄位是 70" in joined
+
+    # 其他曲風（古風）不套用 R&B 結構規範，但仍檢查中文括號與超長句
+    gufeng_brief = BRIEF.model_copy(update={"genre": "古風 / 國風", "delivery_config": BRIEF.delivery_config.model_copy(
+        update={"target_duration_sec": 30})})  # 40 字只夠 30 秒；設 120 秒會觸發「秒數太長」警告
+    ok_gufeng = SongLyrics(
+        title="長安",
+        style_prompt="Chinese traditional pop",
+        bpm=80,
+        lyrics="[verse]\n明月照窗前故人未歸來\n清風拂袖間相思滿長安\n\n[chorus]\n山河萬里長唯有君在心\n歲月流轉去此情永不渝\n",
+    )
+    assert lint_lyrics(gufeng_brief, ok_gufeng) == []
+
+
+def test_merge_short_lines_pairs_within_section():
+    src = "[Verse 1]\n第一句\n第二句\n第三句\n\n[Chorus]\n甲\n乙\n"
+    assert merge_short_lines(src) == "[Verse 1]\n第一句，第二句\n第三句\n\n[Chorus]\n甲，乙"
+
+
+def test_comfy_prompt_keeps_two_cfgs_separate():
+    p = build_comfy_prompt("tags", "[Verse 1]\n歌", 7, 70, 65.0, "4", "zh", "Eb major",
+                           {"guidance_scale": 5.5, "text_cfg_scale": 2.0, "steps": 50})
+    assert p["7"]["inputs"]["cfg"] == 5.5 and p["7"]["inputs"]["steps"] == 50
+    assert p["4"]["inputs"]["cfg_scale"] == 2.0 and p["4"]["inputs"]["keyscale"] == "Eb major"
+    assert p["4"]["inputs"]["duration"] == p["6"]["inputs"]["seconds"] == 65.0
+    assert p["4"]["inputs"]["bpm"] == 70 and p["4"]["inputs"]["language"] == "zh"
+    assert resolve_ace_config({"quality": "studio", "seed": 1})["guidance_scale"] == 5.5
+
+
+def test_minimax_caption_and_prompt():
+    lyr = SongLyrics(title="t", style_prompt="Mandopop R&B ballad, cozy analog mix", bpm=70, lyrics="[Verse 1]\n歌")
+    cap = minimax_caption(BRIEF, lyr)
+    for kw in ("Genre: Mandopop R&B ballad. BPM: 70", "Key: Eb major.", "Vocal Details: Female", "Mandarin Chinese",
+               "Arrangement: Mandopop R&B ballad, cozy analog mix.", "Song structure in order: Verse"):
+        assert kw in cap, kw
+    assert minimax_lyrics("[Verse 1]\n歌\n[Chorus]\n詞\n[Verse 2]") == "[Verse]\n歌\n[Chorus]\n詞\n[Verse]"
+    p = build_minimax_prompt(cap, lyr.lyrics, 3, 210.0, {})
+    assert p["3"]["inputs"]["max_duration"] == 210.0 and p["5"]["inputs"]["seconds"] == ["3", 1]
+    assert p["6"]["inputs"]["steps"] == 30 and p["6"]["inputs"]["cfg"] == 1.7 and p["6"]["inputs"]["seed"] == 3
+
+
+def test_make_preview_strips_metadata():
+    if not shutil.which("ffmpeg"):
+        return
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "src.wav"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=440:d=70", "-ac", "2",
+                        "-metadata", "title=SECRET", "-metadata", "lyrics-eng=全部歌詞", str(src)], check=True)
+        dst = voice_pipeline.make_preview(src, Path(td) / "previews")
+        assert len(dst.stem) == 64 and dst.suffix == ".mp3"
+        info = json.loads(subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration,bit_rate:format_tags:stream=sample_rate,channels",
+             "-of", "json", str(dst)], capture_output=True, text=True, check=True).stdout)
+        assert abs(float(info["format"]["duration"]) - 60.0) < 0.01
+        assert int(info["streams"][0]["sample_rate"]) == 48000 and int(info["streams"][0]["channels"]) == 2
+        assert abs(int(info["format"]["bit_rate"]) - 128000) < 2000
+        assert not info["format"].get("tags")
+        raw = dst.read_bytes()
+        assert not raw.startswith(b"ID3") and b"SECRET" not in raw
 
 
 if __name__ == "__main__":

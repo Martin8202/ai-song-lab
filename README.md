@@ -19,16 +19,13 @@
 
 不需要任何付費 API Key（寫詞走已訂閱的 CLI，作曲跑在本機顯卡或手動匯入），已具備端到端運作能力：
 
-- **問卷驅動寫詞與審核（`brief.py`）**
-  - 填寫 Markdown 問卷（`brief.md`），自動呼叫 `claude_code`、`antigravity`、`gemini_cli`（或 `manual` 手動貼上）產出帶段落標籤的歌詞與英文 Style Prompt。
-  - 內建 12 種曲風配方（`core/schema.py` 的 `GENRE_MAP`，包含華語抒情、華語 R&B、民謠、古風、粵語流行、爵士等）與歌詞字數／段落 Linter。
-  - 提供人工審核關卡：先改 `lyrics.md`，確認後再執行 `approve` 轉成正式 `lyrics.json`。
-- **多引擎作曲與參數控制（`run.py` + `core/music_engine.py`）**
-  - `ace_step`（本機 `diffusers`）：支援 `draft`（XL turbo 8 步，快）與 `studio`（XL SFT 50 步，細緻），可由 CLI 覆寫 `seed`、`steps`、`cfg`、`shift` 與斷句合併（`--merge-lines`）。
-  - `comfyui_ace`（本機 ComfyUI API）：跑 **ACE-Step 1.5 XL SFT + 4B 結構規劃 LM**（補齊 diffusers 版沒有的 LM 結構規劃）。
-  - `comfyui_minimax`（本機 ComfyUI API）：跑 **MiniMax Music 3 開放權重**（含 8B 結構 LLM、分段 VAE 解碼與官方三段式 Caption）。
-  - `lyria_import`：匯入 Google Gemini App（Lyria）音檔進入同一套後製與盲聽評比流程。
-  - `jam`（實驗）：串接新加坡 SUTD 開源模型 JAM。
+- **問卷驅動寫詞／純配樂規劃與審核（`brief.py` + `app/main.py`）**
+  - 支援雙模式：**唱歌（`vocal`）** 與 **純背景音樂（`instrumental`／BGM）**；提供 Markdown 問卷範本（`docs/brief_template.md`、`docs/bgm_brief_template.md`）與輕量 Streamlit 工作台（`app/main.py`）。
+  - 自動呼叫 `claude_code`、`antigravity`、`gemini_cli`（或 `manual` 手動貼上）產出帶段落標籤的歌詞／編曲結構與英文 Style Prompt；內建 12 種歌曲曲風（`GENRE_MAP`）＋ 6 種純配樂曲風（`BGM_GENRE_MAP`）與格式 Linter。
+  - **閉源一鍵匯出（`core/exporters.py` + `brief.py export`）**：定稿後自動編譯成 **Suno Custom**、**MiniMax Music**、**Gemini Lyria** 三份專屬貼上包（網頁面板自帶一鍵複製按鈕）。
+- **多引擎本機作曲與閉源音檔匯入（`run.py` + `core/music_engine.py`）**
+  - 保留完整本機開源生成：`ace_step`（`draft`／`studio`）、`comfyui_ace`（XL SFT + 4B LM）、`comfyui_minimax`（MiniMax Music 3 + 8B LLM）、`jam`。
+  - 支援 `--import-audio <檔案> --import-label suno`（相容舊參數 `--import-lyria`），可直接把閉源網頁下載的原型歌拉回本機做分軌混音或換聲。
 - **分軌精修、換聲與盲聽評比（`core/voice_pipeline.py`）**
   - Demucs 人聲伴奏分離 → 選配換聲（`none` 保留原唱／`seed_vc` 零樣本 10–30 秒參考音／`rvc` Applio 模型），支援自動八度移調與伴奏同步移調。
   - FFmpeg 分軌精修混音鏈（高通、去齒音、EQ、壓縮、空間殘響、伴奏人聲頻段避讓）＋ `-14 LUFS` 響度標準化。
@@ -111,32 +108,35 @@ lyrics.json（定稿歌詞 + 英文 Style Prompt + BPM）
 ## 快速開始
 
 ```powershell
-# 1. 建立環境（venv 建議放在 OneDrive 之外）
+# 1. 建立輕量環境（免 GPU，只需寫詞＋匯出給 Suno / MiniMax / Lyria 裝這樣就夠）
 py -3.14 -m venv D:\venvs\ai-song-lab
 D:\venvs\ai-song-lab\Scripts\activate
-pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 copy config.example.yaml config.yaml
 python tests\test_core.py                       # 單元測試，不需 GPU
 
-# 2. 填寫問卷
-mkdir projects\my_song
-copy docs\brief_template.md projects\my_song\brief.md   # 打開填寫
+# （選配）若要在本機 GPU 跑開源作曲（ACE-Step）或 Demucs 拆軌換聲，再加裝：
+# pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+# pip install -r requirements-gpu.txt
 
-# 3. 寫詞 → 人工審核 → 作曲
+# 2A. 網頁工作台（推薦：填問卷 → 改詞 → Suno / MiniMax / Lyria 一鍵複製）
+streamlit run app\main.py
+
+# 2B. 或用 CLI 流程（唱歌用 brief_template.md；純配樂用 bgm_brief_template.md）
+mkdir projects\my_song
+copy docs\brief_template.md projects\my_song\brief.md
 python brief.py lyrics  projects\my_song --provider claude_code   # 或 antigravity / gemini_cli / manual
-python brief.py approve projects\my_song                          # 改完 lyrics.md 後執行
-python run.py projects\my_song                                    # 預設跑 ace_step
+python brief.py approve projects\my_song                          # 存成 lyrics.json 並自動產出 export/
+python brief.py export  projects\my_song                          # 重新匯出 Suno / MiniMax / Lyria 貼上包
 ```
 
-常用參數：
+常用本機生成與後製參數：
 
 ```powershell
+python run.py projects\my_song                                    # 本機 ACE-Step 生成（特別適合純配樂）
 python run.py projects\my_song --engines comfyui_minimax          # 透過本機 ComfyUI 跑 MiniMax Music 3
 python run.py projects\my_song --engines comfyui_ace              # 透過本機 ComfyUI 跑 ACE-Step XL SFT + 4B LM
-python run.py projects\my_song --quality studio --cfg 5.5         # diffusers 版 XL SFT 50 steps
-python run.py projects\my_song --import-lyria song.mp3            # 匯入 Gemini Lyria 產出的音檔
-python run.py projects\my_song --voice seed_vc                    # 換成自己的聲音（需參考音）
+python run.py projects\my_song --import-audio suno.mp3 --import-label suno --voice seed_vc  # 閉源原型匯入換聲
 python run.py projects\my_song --voice-only --shift -2            # 不重新作曲，只換聲並移調
 ```
 
@@ -174,17 +174,20 @@ python run.py projects\my_song --voice-only --shift -2            # 不重新作
 ## 目錄結構
 
 ```text
-brief.py                            問卷 md → 寫詞 → 審核 lyrics.md → lyrics.json
-run.py                              作曲＋分軌混音＋換聲 CLI（GPU 重活都在這裡）
+requirements.txt                    輕量核心依賴（免 GPU，寫詞／匯出／Streamlit 面板）
+requirements-gpu.txt                選配 GPU 依賴（ACE-Step diffusers、Demucs）
+brief.py                            問卷 md → 寫詞/BGM規劃 → 審核 → export 閉源貼上包
+run.py                              本機作曲 / --import-audio 閉源音檔匯入 / 分軌混音換聲
+app/main.py                         輕量 Streamlit 工作台（唱歌/BGM 雙模式＋三家一鍵複製）
 config.example.yaml                 設定檔範本（實際設定存於 config.yaml，不進版控）
-core/schema.py                      資料模型、12 種曲風對照表 GENRE_MAP
-core/lyrics_engine.py               作詞 prompt、呼叫各家 CLI、JSON 解析與 Linter
-core/music_engine.py                ace_step / comfyui_ace / comfyui_minimax / jam / lyria_import
+core/schema.py                      資料模型（vocal / instrumental）、12 種歌曲＋6 種 BGM 曲風
+core/lyrics_engine.py               作詞與純配樂規劃 prompt、呼叫各家 CLI、JSON 解析與 Linter
+core/exporters.py                   閉源格式編譯器（Suno / MiniMax / Lyria 貼上包）
+core/music_engine.py                ace_step / comfyui_ace / comfyui_minimax / jam / import_audio
 core/voice_pipeline.py              Demucs → Seed-VC / RVC → FFmpeg 分軌精修混音 → -14 LUFS
 scripts/test_reference_audio.py     獨立驗證 ACE-Step 參考音訊（timbre）穩定度
 tests/test_core.py                  核心模組單元測試（不需 GPU）
-app/main.py                         （舊）Streamlit 版問卷 UI
-docs/                               規劃書、環境實證報告、曲風指南、品質升級與競品分析紀錄
+docs/                               規劃書、唱歌與 BGM 問卷範本、環境實證與實驗紀錄
 projects/ voices/                   個人故事、歌詞、音檔與聲音模型（已 gitignore，不會上傳）
 ```
 

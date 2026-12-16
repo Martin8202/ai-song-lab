@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from core.lyrics_engine import merge_short_lines
-from core.schema import GENRE_MAP, SongBrief, SongLyrics
+from core.schema import SongBrief, SongLyrics, get_genre_profile
 
 DEFAULT_ACE_PRESETS: dict[str, dict] = {
     "draft": {
@@ -125,7 +125,7 @@ def ace_step(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict) -> lis
     from diffusers import AceStepPipeline
 
     rcfg = resolve_ace_config(cfg)
-    g = GENRE_MAP[brief.genre]
+    g = get_genre_profile(brief.genre)
     print(
         f"  ACE-Step 設定：quality={rcfg['quality']}｜model={rcfg['model_id']}｜"
         f"steps={rcfg['steps']}｜cfg={rcfg['guidance_scale']}｜shift={rcfg['shift']}｜"
@@ -276,7 +276,7 @@ def _comfy_generate(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict,
 
 def comfyui_ace(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict) -> list[Path]:
     """studio 模式：本機 ComfyUI 跑 ACE-Step 1.5 XL SFT，含 diffusers 沒有的 4B LM。"""
-    g = GENRE_MAP[brief.genre]
+    g = get_genre_profile(brief.genre)
     dur = float(brief.delivery_config.target_duration_sec)
     return _comfy_generate(brief, lyr, out_dir, cfg, "comfyui_ace", lambda seed, lyrics, rc: build_comfy_prompt(
         lyr.style_prompt, lyrics, seed, lyr.bpm, dur, g.time_signature, g.language, g.keyscale, rc))
@@ -292,7 +292,7 @@ def minimax_caption(brief: SongBrief, lyr: SongLyrics) -> str:
     """MiniMax Music 3 建議的三段式描述（Global Metadata／Vocal Details／Arrangement）。
     BPM／Key 用官方範例的「BPM: 70. Key: Eb major.」寫法，並列出段落順序與總長，要求每段唱完。"""
     import re
-    g = GENRE_MAP[brief.genre]
+    g = get_genre_profile(brief.genre)
     genre = g.style_tags_en.split(",")[0].strip()
     key = f" Key: {g.keyscale}." if g.keyscale else ""
     vocal = {"男聲": "Male", "女聲": "Female"}.get(brief.vocal_gender, "Lead")
@@ -369,7 +369,7 @@ def jam(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict) -> list[Pat
     work = out_dir / "jam_input"
     work.mkdir(exist_ok=True)
     lrc = work / "lyrics.json"
-    lrc.write_text(json.dumps(naive_word_timing(lyr.lyrics, duration, GENRE_MAP[brief.genre].language),
+    lrc.write_text(json.dumps(naive_word_timing(lyr.lyrics, duration, get_genre_profile(brief.genre).language),
                               ensure_ascii=False), encoding="utf-8")
     (work / "prompt.txt").write_text(lyr.style_prompt, encoding="utf-8")
     entry = [{"id": brief.project_id, "audio_path": str(ref.resolve()), "lrc_path": str(lrc.resolve()),
@@ -386,12 +386,18 @@ def jam(brief: SongBrief, lyr: SongLyrics, out_dir: Path, cfg: dict) -> list[Pat
     return [dst]
 
 
-def lyria_import(src: Path, out_dir: Path) -> list[Path]:
-    """Gemini app 產的歌（Lyria）手動下載後匯入。Lyria 不開源，只能走 App 或付費 API。"""
+def import_audio(src: Path, out_dir: Path, label: str = "imported") -> list[Path]:
+    """匯入外部閉源模型（Suno / MiniMax / Lyria 等）下載的音檔到 raw/，供後續換聲與混音。"""
     src = Path(src).expanduser()
     if not src.exists():
         raise FileNotFoundError(src)
-    n = len(list(out_dir.glob("lyria_*"))) + 1
-    dst = out_dir / f"lyria_{n}{src.suffix.lower()}"
+    safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in (label or "imported")).strip("_") or "imported"
+    n = len(list(out_dir.glob(f"{safe_label}_*"))) + 1
+    dst = out_dir / f"{safe_label}_{n}{src.suffix.lower()}"
     shutil.copy(src, dst)
     return [dst]
+
+
+def lyria_import(src: Path, out_dir: Path) -> list[Path]:
+    """向後相容別名：匯入 Gemini app 產的歌（Lyria）。"""
+    return import_audio(src, out_dir, label="lyria")

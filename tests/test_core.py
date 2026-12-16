@@ -16,9 +16,10 @@ from pydantic import ValidationError  # noqa: E402
 import core.voice_pipeline as voice_pipeline  # noqa: E402
 import run as run_cli  # noqa: E402
 from brief import brief_from_md, lyrics_to_md, read_md_sections  # noqa: E402
+from core.exporters import export_all, export_lyria, export_minimax, export_suno  # noqa: E402
 from core.lyrics_engine import base_style_prompt, build_lyrics_prompt, lint_lyrics, merge_short_lines, parse_lyrics_json  # noqa: E402
-from core.music_engine import build_comfy_prompt, build_minimax_prompt, minimax_caption, minimax_lyrics, naive_word_timing, resolve_ace_config  # noqa: E402
-from core.schema import GENRE_MAP, SongBrief, SongLyrics  # noqa: E402
+from core.music_engine import build_comfy_prompt, build_minimax_prompt, import_audio, lyria_import, minimax_caption, minimax_lyrics, naive_word_timing, resolve_ace_config  # noqa: E402
+from core.schema import BGM_GENRE_MAP, GENRE_MAP, SongBrief, SongLyrics, song_vocal_gender  # noqa: E402
 from core.voice_pipeline import auto_semitone_shift, mix, pitch_shift  # noqa: E402
 
 BRIEF = SongBrief(recipient_role="老婆 / 妻子", recipient_name="小美", occasion="紀念日", genre="R&B 節奏藍調",
@@ -316,6 +317,70 @@ def test_make_preview_strips_metadata():
         assert not info["format"].get("tags")
         raw = dst.read_bytes()
         assert not raw.startswith(b"ID3") and b"SECRET" not in raw
+
+
+def test_bgm_brief_prompt_and_lint():
+    md = (ROOT / "docs/bgm_brief_template.md").read_text(encoding="utf-8")
+    for key, val in [("scene_text", "深夜寫程式與整理筆記"), ("mood_arc", "前奏舒緩，中段微幅推進，尾聲漸弱")]:
+        md = re.sub(rf"(（{key}）\n(?:<!--.*?-->\n)?)", rf"\g<1>{val}", md, flags=re.S)
+    b = brief_from_md(md)
+    assert b.mode == "instrumental" and b.genre == "Lo-Fi 讀書放鬆" and song_vocal_gender(b) is None
+    assert "instrumental" in base_style_prompt(b).lower() and "no vocals" in base_style_prompt(b).lower()
+    assert "深夜寫程式" in build_lyrics_prompt(b) and "純背景音樂" in build_lyrics_prompt(b)
+
+    # 歌曲曲風切 instrumental 時也應自動去人聲關鍵字
+    b_rnb_bgm = SongBrief(mode="instrumental", genre="R&B 節奏藍調", scene_text="咖啡廳午後")
+    sp = base_style_prompt(b_rnb_bgm)
+    assert "instrumental" in sp.lower() and "no vocals" in sp.lower() and "Mandarin vocal" not in sp
+
+    # 純配樂 linter：正確設定應無警告；誤留 male vocals 應跳警告
+    good = SongLyrics(title="夜讀", style_prompt="lo-fi instrumental, no vocals, 78 BPM", bpm=78, lyrics="[Intro]\n(soft piano)")
+    assert lint_lyrics(b, good) == []
+    bad = SongLyrics(title="夜讀", style_prompt="lo-fi, male vocals, 90 BPM", bpm=78, lyrics="[Intro]")
+    warns = lint_lyrics(b, bad)
+    assert len(warns) == 3, warns
+
+
+def test_exporters_vocal_and_bgm():
+    lyr_vocal = SongLyrics(
+        title="海邊的約定",
+        style_prompt="Mandopop R&B ballad, cozy analog mix, 70 BPM, Eb major",
+        bpm=70,
+        lyrics="[Verse 1]\n牽起你的手在海邊散步\n\n[Chorus]\n謝謝你一直在我身旁",
+    )
+    s_v = export_suno(BRIEF, lyr_vocal)
+    m_v = export_minimax(BRIEF, lyr_vocal)
+    g_v = export_lyria(BRIEF, lyr_vocal)
+    assert s_v["title"] == "海邊的約定" and "[Verse 1]" in s_v["lyrics"]
+    assert "[Verse]" in m_v["lyrics"] and "[Verse 1]" not in m_v["lyrics"] and "Global Metadata:" in m_v["styles"]
+    assert "請幫我用 Lyria 生成一首完整的歌曲" in g_v["prompt"] and "海邊的約定" in g_v["prompt"]
+
+    b_bgm = SongBrief(mode="instrumental", genre="電影感弦樂配樂", scene_text="紀錄片開場", mood_arc="由靜轉澎湃")
+    lyr_bgm = SongLyrics(title="啟程", style_prompt="cinematic orchestral score, 72 BPM", bpm=72, lyrics="[Intro]\n(piano)")
+    s_b = export_suno(b_bgm, lyr_bgm)
+    m_b = export_minimax(b_bgm, lyr_bgm)
+    g_b = export_lyria(b_bgm, lyr_bgm)
+    assert "instrumental" in s_b["styles"].lower() and s_b["lyrics"] == ""
+    assert m_b["lyrics"] == "[Instrumental]" and "Pure instrumental only" in m_b["styles"]
+    assert "純背景音樂" in g_b["prompt"]
+
+    with tempfile.TemporaryDirectory() as td:
+        written = export_all(BRIEF, lyr_vocal, Path(td) / "export")
+        assert set(written) == {"suno", "minimax", "lyria"}
+        for p in written.values():
+            assert p.exists() and len(p.read_text(encoding="utf-8")) > 20
+
+
+def test_import_audio_generic_and_lyria_alias():
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "demo.mp3"
+        src.write_bytes(b"fake-mp3")
+        out_dir = Path(td) / "raw"
+        out_dir.mkdir()
+        p1 = import_audio(src, out_dir, label="suno")[0]
+        p2 = import_audio(src, out_dir, label="suno")[0]
+        p3 = lyria_import(src, out_dir)[0]
+        assert p1.name == "suno_1.mp3" and p2.name == "suno_2.mp3" and p3.name == "lyria_1.mp3"
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Dict, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+SongMode = Literal["vocal", "instrumental"]
 VoiceMode = Literal["none", "seed_vc", "rvc"]
 EngineName = Literal["ace_step", "comfyui_ace", "comfyui_minimax", "jam", "lyria_import"]
 
@@ -15,15 +16,34 @@ class DeliveryConfig(BaseModel):
 
 class SongBrief(BaseModel):
     project_id: str = Field(default_factory=lambda: datetime.now().strftime("%Y%m%d_%H%M%S"))
-    recipient_role: str
-    recipient_name: str = Field(min_length=1)
-    occasion: str
+    mode: SongMode = "vocal"
+    recipient_role: str = ""
+    recipient_name: str = ""
+    occasion: str = ""
     genre: str
     vocal_gender: Literal["男聲", "女聲", "給我驚喜"] = "男聲"
-    traits_text: str = Field(min_length=1)
-    memories_text: str = Field(min_length=1)
-    heartfelt_message: str = Field(min_length=1)
+    traits_text: str = ""
+    memories_text: str = ""
+    heartfelt_message: str = ""
+    # 純配樂（mode="instrumental"）專用欄位
+    scene_text: str = ""
+    mood_arc: str = ""
+    instruments_hint: str = ""
     delivery_config: DeliveryConfig = Field(default_factory=DeliveryConfig)
+
+    @model_validator(mode="after")
+    def _validate_by_mode(self) -> "SongBrief":
+        if self.mode == "vocal":
+            missing = [
+                k for k in ("recipient_role", "recipient_name", "occasion", "traits_text", "memories_text", "heartfelt_message")
+                if not getattr(self, k).strip()
+            ]
+            if missing:
+                raise ValueError(f"唱歌模式缺少必填欄位：{', '.join(missing)}")
+        else:
+            if not (self.scene_text.strip() or self.mood_arc.strip() or self.occasion.strip()):
+                raise ValueError("純配樂模式至少需填寫「使用場景（scene_text）」或「情緒曲線（mood_arc）」")
+        return self
 
 
 class SongLyrics(BaseModel):
@@ -113,10 +133,44 @@ GENRE_MAP: Dict[str, GenreProfile] = {g.genre_zh: g for g in [
                  arrangement_notes="全英文填詞，歐美當代抒情曲式。"),
 ]}
 
+# 純配樂（BGM / Instrumental）專屬曲風；不混入 GENRE_MAP 以維持歌曲問卷規格相容
+BGM_GENRE_MAP: Dict[str, GenreProfile] = {g.genre_zh: g for g in [
+    GenreProfile(genre_zh="Lo-Fi 讀書放鬆", bpm=78, time_signature="4", language="en", keyscale="F major",
+                 style_tags_en="lo-fi hip-hop instrumental, warm Rhodes piano, dusty vinyl crackle, mellow boom bap drums, cozy study beats",
+                 arrangement_notes="柔和電鋼琴循環搭配輕柔鼓組與溫暖底噪，適合專注工作與深夜讀書。"),
+    GenreProfile(genre_zh="溫馨 Vlog 輕音樂", bpm=104, time_signature="4", language="en", keyscale="C major",
+                 style_tags_en="bright acoustic instrumental, cheerful ukulele, light acoustic guitar, glockenspiel, soft handclaps, sunny vlog background",
+                 arrangement_notes="明亮輕快的原聲吉他與烏克麗麗，節奏俐落不搶人聲旁白。"),
+    GenreProfile(genre_zh="電影感弦樂配樂", bpm=72, time_signature="4", language="en", keyscale="D minor",
+                 style_tags_en="cinematic orchestral score, emotional piano, sweeping strings, subtle french horn, atmospheric pads, building climax",
+                 arrangement_notes="鋼琴獨奏開場，中段弦樂群層層堆疊推進至高潮，尾聲收斂留白。"),
+    GenreProfile(genre_zh="咖啡廳爵士鋼琴", bpm=86, time_signature="4", language="en", keyscale="Bb major",
+                 style_tags_en="smooth jazz trio instrumental, warm grand piano, walking upright bass, soft brushed drums, cozy cafe ambience",
+                 arrangement_notes="慵懶爵士三重奏，鋼琴即興線條流暢，適合對話與日常背景。"),
+    GenreProfile(genre_zh="電子科技 / 簡報配樂", bpm=118, time_signature="4", language="en", keyscale="A minor",
+                 style_tags_en="modern corporate electronic instrumental, clean synth arpeggios, crisp percussion, pulsing bassline, uplifting tech vibe",
+                 arrangement_notes="俐落合成器琶音與現代感節奏，具前進感與專業科技氛圍。"),
+    GenreProfile(genre_zh="古風純器樂", bpm=76, time_signature="4", language="zh", keyscale="G major",
+                 style_tags_en="Chinese traditional instrumental, expressive guzheng, bamboo dizi flute, warm erhu, soft orchestral strings, serene atmosphere",
+                 arrangement_notes="古箏與竹笛交織五聲音階主旋律，二胡與弦樂襯托空間層次。"),
+]}
+
+ALL_GENRES: Dict[str, GenreProfile] = {**GENRE_MAP, **BGM_GENRE_MAP}
+
+
+def get_genre_profile(genre_zh: str) -> GenreProfile:
+    """同時支援歌曲曲風（GENRE_MAP）與純配樂曲風（BGM_GENRE_MAP）。"""
+    if genre_zh not in ALL_GENRES:
+        raise ValueError(f"曲風「{genre_zh}」不在清單內，請填其中之一：{'、'.join(ALL_GENRES)}")
+    return ALL_GENRES[genre_zh]
+
+
 LANGUAGE_TAG = {"zh": "singing in Mandarin Chinese", "yue": "singing in Cantonese", "en": "singing in English"}
 VOCAL_TAG = {"男聲": "male vocals", "女聲": "female vocals", "給我驚喜": ""}
 
 
 def song_vocal_gender(brief: SongBrief) -> Optional[str]:
-    """歌曲原唱性別：'male' / 'female' / None（給我驚喜＝不確定）。"""
+    """歌曲原唱性別：'male' / 'female' / None（純配樂或給我驚喜＝不確定）。"""
+    if brief.mode == "instrumental":
+        return None
     return {"男聲": "male", "女聲": "female"}.get(brief.vocal_gender)

@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from core.schema import GENRE_MAP, LANGUAGE_TAG, VOCAL_TAG, SongBrief, SongLyrics
+from core.schema import LANGUAGE_TAG, VOCAL_TAG, SongBrief, SongLyrics, get_genre_profile
 
 CLI_COMMANDS = {
     "claude_code": ["claude", "-p"],
@@ -17,16 +17,50 @@ CLI_COMMANDS = {
 }
 
 
+_VOCAL_TAG_RE = re.compile(r"\b(vocal|vocals|singer|rap|sung|hook|harmonies|singing|chorus)\b", re.I)
+
+
 def base_style_prompt(brief: SongBrief) -> str:
-    g = GENRE_MAP[brief.genre]
+    g = get_genre_profile(brief.genre)
+    if brief.mode == "instrumental":
+        clean_tags = [
+            t.strip() for t in g.style_tags_en.split(",")
+            if t.strip() and not _VOCAL_TAG_RE.search(t)
+        ]
+        if not any("instrumental" in t.lower() for t in clean_tags):
+            clean_tags.insert(0, "instrumental")
+        tags = [*clean_tags, "no vocals", f"{g.bpm} BPM", g.keyscale]
+        return ", ".join(t for t in tags if t)
     tags = [g.style_tags_en, VOCAL_TAG[brief.vocal_gender], LANGUAGE_TAG[g.language], f"{g.bpm} BPM", g.keyscale]
     return ", ".join(t for t in tags if t)
 
 
 def build_lyrics_prompt(brief: SongBrief) -> str:
-    g = GENRE_MAP[brief.genre]
-    lang = {"zh": "台灣繁體中文", "yue": "粵語（繁體字）", "en": "英文"}[g.language]
+    g = get_genre_profile(brief.genre)
     dur = brief.delivery_config.target_duration_sec
+    if brief.mode == "instrumental":
+        scene = brief.scene_text or brief.occasion or "日常背景配樂"
+        mood = brief.mood_arc or "前奏舒緩鋪陳，中段逐步推進，尾奏自然收斂"
+        inst = brief.instruments_hint or g.arrangement_notes
+        return f"""你是專業配樂製作人。請依下列需求規劃一首約 {dur} 秒的「純背景音樂（無人聲）」風格提示詞與段落結構。
+
+【使用場景】{scene}
+【曲風】{g.genre_zh}，{g.bpm} BPM。參考編曲：{g.arrangement_notes}
+【情緒與能量曲線】{mood}
+【樂器偏好與限制】{inst}
+
+【段落結構】依序規劃純器樂段落標籤（英文方括號），每段用一句簡短英文演奏方向描述（例如樂器進出與動態變化），嚴禁任何演唱歌詞或人聲描述：
+[Intro] → [Theme A] → [Build-up] → [Climax] → [Outro]
+
+【規則】
+1. style_prompt 必須是英文逗號分隔 tags（6–10 個），必須包含 `instrumental` 與 `no vocals`，嚴禁出現 male/female vocals 或 singing 等人聲字眼。
+2. style_prompt 中的 BPM 數值必須與 JSON 的 `bpm` 欄位完全一致（預設 {g.bpm} BPM）。
+3. lyrics 欄位只放純器樂段落標籤與極簡英文編曲提示，不寫任何歌詞。
+
+【輸出】只輸出一個 JSON 物件，不要任何其他文字：
+{{"title": "曲名", "style_prompt": "英文逗號分隔 tags，以此為基礎微調：{base_style_prompt(brief)}", "bpm": {g.bpm}, "lyrics": "[Intro]\\n(soft opening)\\n\\n[Theme A]\\n(main melody enters)\\n\\n[Build-up]\\n(layers build)\\n\\n[Climax]\\n(full arrangement)\\n\\n[Outro]\\n(gentle fade out)"}}
+"""
+    lang = {"zh": "台灣繁體中文", "yue": "粵語（繁體字）", "en": "英文"}[g.language]
     structure = (
         g.structure_hint.format(recipient_name=brief.recipient_name)
         if g.structure_hint
@@ -105,9 +139,18 @@ def merge_short_lines(lyrics: str, sep: str = "，") -> str:
 
 
 def lint_lyrics(brief: SongBrief, lyr: SongLyrics) -> list[str]:
-    """非阻斷式歌詞格式檢查：回傳警告清單（括號中文註解、段落缺漏、單句過長與對偶失衡）。"""
-    g = GENRE_MAP[brief.genre]
+    """非阻斷式格式檢查：回傳警告清單（唱歌模式檢核詞長與段落；純配樂模式檢核無人聲標籤與 BPM）。"""
+    g = get_genre_profile(brief.genre)
     warnings: list[str] = []
+    if brief.mode == "instrumental":
+        if "instrumental" not in lyr.style_prompt.lower():
+            warnings.append("純配樂模式的 style_prompt 建議包含 `instrumental`，避免閉源或開源模型自動加入人聲。")
+        if re.search(r"\b(male vocals|female vocals|singing in)\b", lyr.style_prompt, re.I):
+            warnings.append("純配樂模式的 style_prompt 偵測到人聲關鍵字（male/female vocals 或 singing in），請移除。")
+        m_bpm = re.search(r"(\d+)\s*BPM", lyr.style_prompt, re.I)
+        if m_bpm and int(m_bpm.group(1)) != lyr.bpm:
+            warnings.append(f"style_prompt 寫 {m_bpm.group(1)} BPM，但 bpm 欄位是 {lyr.bpm}：文字與數值必須一致。")
+        return warnings
     seen_tags: set[str] = set()
     cur_section = "開頭"
     section_counts: list[tuple[str, int, int]] = []  # (section, line_no, cjk_len)

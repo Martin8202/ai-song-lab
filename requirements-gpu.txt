@@ -1,0 +1,12 @@
+# 本機 GPU 選配依賴：ACE-Step 1.5（diffusers）與 Demucs 人聲伴奏拆軌
+# 請先安裝核心依賴與對應 CUDA 版本的 torch：
+#   pip install -r requirements.txt
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#   pip install -r requirements-gpu.txt
+diffusers>=0.39.0
+transformers
+accelerate
+soundfile
+demucs
+
+# JAM / Seed-VC / Applio 各自有衝突的依賴，請各自 clone 到獨立資料夾與 venv（見 docs/SETUP.md）

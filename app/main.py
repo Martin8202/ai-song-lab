@@ -1,149 +1,269 @@
-import json
-from datetime import datetime
-from pathlib import Path
-import streamlit as st
-
+"""輕量歌詞與風格提示詞工作台（免 GPU）：
+1. 支援「唱歌（vocal）」與「純背景音樂（instrumental）」雙模式
+2. 支援新建問卷，或直接載入既有 projects/<資料夾>
+3. 產出並微調歌詞／風格，提供 Suno / MiniMax / Gemini Lyria 一鍵複製分頁，同時保留本機 run.py 指令
+"""
 import sys
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import streamlit as st
 import yaml
 from pydantic import ValidationError
 
-from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, parse_lyrics_json
-from core.schema import DeliveryConfig, SongBrief, SongLyrics
+from core.exporters import export_all, export_lyria, export_minimax, export_suno
+from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, lint_lyrics, parse_lyrics_json
+from core.schema import BGM_GENRE_MAP, GENRE_MAP, DeliveryConfig, SongBrief, SongLyrics
 
-SPEC_PATH = Path(__file__).resolve().parent.parent / "docs" / "questionnaire_spec.json"
-ROOT = Path(__file__).resolve().parent.parent
 PROJECTS_DIR = ROOT / "projects"
 CONFIG = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) if (ROOT / "config.yaml").exists() else {}
-REQUIRED = {2: "recipient_name", 5: "traits_text", 6: "memories_text", 7: "heartfelt_message"}
 
-st.set_page_config(page_title="My Forever Songs", page_icon="🎵", layout="centered")
+st.set_page_config(page_title="ai-song-lab 提示詞工作台", page_icon="🎵", layout="wide")
 
-with open(SPEC_PATH, "r", encoding="utf-8") as f:
-    SPEC = json.load(f)
 
-if "step" not in st.session_state:
-    st.session_state.step = 1
-if "answers" not in st.session_state:
-    st.session_state.answers = {
-        "recipient_role": "老婆 / 妻子",
-        "recipient_name": "",
-        "occasion": "只想對你說",
-        "genre": "華語抒情（情歌）",
-        "vocal_gender": "男聲",
-        "traits_text": "",
-        "memories_text": "",
-        "heartfelt_message": "",
-        "engines": ["ace_step"],
-        "voice_mode": "none",
-        "num_candidates": 2,
-        "target_duration_sec": 120,
-    }
+def list_existing_projects() -> list[Path]:
+    if not PROJECTS_DIR.exists():
+        return []
+    return sorted(
+        [p for p in PROJECTS_DIR.iterdir() if p.is_dir() and (p / "brief.json").exists()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
 
-step = st.session_state.step
-ans = st.session_state.answers
 
-if step == 9:  # 審核歌詞：問卷規格外的額外步驟
-    st.caption("問卷已完成｜審核歌詞")
-    st.title("審核歌詞")
-    project_path = Path(st.session_state.project_path)
+def load_project_into_state(project_path: Path) -> None:
     brief = SongBrief.model_validate_json((project_path / "brief.json").read_text(encoding="utf-8"))
-    provider = st.radio("由誰寫詞", ["claude_code", "gemini_cli", "manual"], horizontal=True,
-                        index=["claude_code", "gemini_cli", "manual"].index(CONFIG.get("llm", {}).get("provider", "claude_code")))
-    if provider == "manual":
-        st.text_area("把這段貼給任何 AI，再把它回的 JSON 貼到下面", value=build_lyrics_prompt(brief), height=240)
-        pasted = st.text_area("貼回 AI 的 JSON 回覆", height=160)
-        if st.button("解析") and pasted:
-            try:
-                st.session_state.lyrics = parse_lyrics_json(pasted).model_dump()
-            except (ValueError, ValidationError) as e:
-                st.error(f"解析失敗：{e}")
-    elif st.button(f"用 {provider} 寫詞", type="primary"):
-        with st.spinner("寫詞中…"):
-            try:
-                st.session_state.lyrics = generate_lyrics(brief, provider).model_dump()
-            except Exception as e:  # CLI 未安裝、逾時、JSON 壞掉都在這裡告訴使用者
-                st.error(str(e))
+    st.session_state.brief = brief.model_dump()
+    st.session_state.project_path = str(project_path)
+    lyr_file = project_path / "lyrics.json"
+    if lyr_file.exists():
+        st.session_state.lyrics = SongLyrics.model_validate_json(lyr_file.read_text(encoding="utf-8")).model_dump()
+    else:
+        st.session_state.lyrics = None
 
-    lyr = st.session_state.get("lyrics")
-    if lyr:
-        lyr["title"] = st.text_input("歌名", lyr["title"])
-        lyr["style_prompt"] = st.text_area("Style Prompt（英文 tags）", lyr["style_prompt"], height=80)
-        lyr["bpm"] = st.number_input("BPM", 50, 200, int(lyr["bpm"]))
-        lyr["lyrics"] = st.text_area("歌詞（可直接改）", lyr["lyrics"], height=420)
-        if st.button("✔ 確認歌詞並儲存", type="primary"):
-            (project_path / "lyrics.json").write_text(SongLyrics(**lyr).model_dump_json(indent=2), encoding="utf-8")
-            st.success("已存成 lyrics.json。接著在終端機執行：")
-            st.code(f"python run.py \"{project_path.relative_to(ROOT)}\"", language="bash")
-            if "lyria_import" in brief.delivery_config.engines:
-                st.info("Lyria：到 Gemini app →「建立音樂」，貼上歌名、Style Prompt 與歌詞，"
-                        "下載後執行 `python run.py <專案> --import-lyria <下載的檔案>`")
-    if st.button("← 回問卷"):
-        st.session_state.step = 8
+
+# ── 側邊欄：專案切換與模式選擇 ──
+with st.sidebar:
+    st.title("🎵 ai-song-lab")
+    st.caption("歌詞與風格提示詞工作台（免 GPU）")
+    existing = list_existing_projects()
+    if existing:
+        st.subheader("載入既有專案")
+        selected = st.selectbox("選擇專案資料夾", existing, format_func=lambda p: p.name)
+        if st.button("載入此專案", use_container_width=True):
+            load_project_into_state(selected)
+            st.success(f"已載入 {selected.name}")
+
+    st.divider()
+    if st.button("＋ 建立全新企劃", use_container_width=True):
+        st.session_state.pop("brief", None)
+        st.session_state.pop("lyrics", None)
+        st.session_state.pop("project_path", None)
         st.rerun()
-    st.stop()
 
-step_info = SPEC["steps"][step - 1]
+    if st.session_state.get("project_path"):
+        st.info(f"目前專案：`{Path(st.session_state.project_path).name}`")
 
-st.caption(f"第 {step} 步，共 {SPEC['total_steps']} 步｜已完成 {step_info['progress_pct']}%")
-st.progress(step_info["progress_pct"] / 100)
-st.title(step_info["title"])
-st.write(step_info["subtitle"])
 
-if step == 1:
-    ans["recipient_role"] = st.radio("選擇對象", step_info["options"], index=step_info["options"].index(ans["recipient_role"]), horizontal=True)
-elif step == 2:
-    ans["recipient_name"] = st.text_input("名字或稱呼", value=ans["recipient_name"], placeholder="例如：小美")
-elif step == 3:
-    ans["occasion"] = st.radio("選擇場合", step_info["options"], index=step_info["options"].index(ans["occasion"]), horizontal=True)
-elif step == 4:
-    ans["genre"] = st.radio("選擇曲風", step_info["genre_options"], index=step_info["genre_options"].index(ans["genre"]), horizontal=True)
-    ans["vocal_gender"] = st.radio("選擇人聲", step_info["vocal_options"], index=step_info["vocal_options"].index(ans["vocal_gender"]), horizontal=True)
-elif step == 5:
-    ans["traits_text"] = st.text_area("他 / 她的美好特質", value=ans["traits_text"], height=140)
-elif step == 6:
-    ans["memories_text"] = st.text_area("屬於你們的特別時刻", value=ans["memories_text"], height=160)
-elif step == 7:
-    ans["heartfelt_message"] = st.text_area("特別的心裡話", value=ans["heartfelt_message"], height=140)
-elif step == 8:
-    st.subheader("問卷摘要")
-    st.json({k: ans[k] for k in ["recipient_role", "recipient_name", "occasion", "genre", "vocal_gender", "traits_text", "memories_text", "heartfelt_message"]})
-    ans["engines"] = st.multiselect("作曲引擎（可多選，方便比較）", ["ace_step", "jam", "lyria_import"], default=ans["engines"])
-    ans["voice_mode"] = st.radio("換聲", ["none", "seed_vc", "rvc"], index=["none", "seed_vc", "rvc"].index(ans["voice_mode"]),
-                                 horizontal=True, help="none＝保留原唱；seed_vc＝30 秒參考音即可；rvc＝需先訓練聲音模型")
-    ans["num_candidates"] = st.slider("每個引擎生成幾版", 1, 5, ans["num_candidates"])
-    ans["target_duration_sec"] = st.slider("歌曲長度（秒）", 30, 300, ans["target_duration_sec"], step=10)
+# ── 主畫面 ──
+st.title("🎵 歌曲／純配樂提示詞工作台")
+st.caption("填寫需求 → AI 產出歌詞或純配樂結構 → 人工微調 → 一鍵複製貼到 Suno / MiniMax / Lyria（或送本機生成）")
 
-    if st.button("儲存並進入審核歌詞 →", type="primary"):
+tab_brief, tab_edit, tab_export = st.tabs(["1️⃣ 需求問卷", "2️⃣ 寫詞與微調", "3️⃣ 閉源一鍵複製 / 本機執行"])
+
+# ── Tab 1：需求問卷 ──
+with tab_brief:
+    cur = st.session_state.get("brief") or {}
+    mode_label = st.radio(
+        "創作類型",
+        ["唱歌（有歌詞）", "純背景音樂（BGM／無人聲）"],
+        index=1 if cur.get("mode") == "instrumental" else 0,
+        horizontal=True,
+    )
+    mode = "instrumental" if "純背景音樂" in mode_label else "vocal"
+
+    col_left, col_right = st.columns(2)
+    if mode == "vocal":
+        genre_list = list(GENRE_MAP.keys())
+        default_genre = cur.get("genre") if cur.get("genre") in genre_list else genre_list[0]
+        with col_left:
+            recipient_role = st.text_input("送給誰（關係）", value=cur.get("recipient_role") or "老婆 / 妻子")
+            recipient_name = st.text_input("名字或專屬稱呼（必填）", value=cur.get("recipient_name", ""), placeholder="例：小美")
+            occasion = st.text_input("場合", value=cur.get("occasion") or "只想對你說")
+            genre = st.selectbox("曲風", genre_list, index=genre_list.index(default_genre))
+            vocal_opts = ["男聲", "女聲", "給我驚喜"]
+            vocal_gender = st.radio("人聲", vocal_opts, index=vocal_opts.index(cur.get("vocal_gender", "男聲")), horizontal=True)
+        with col_right:
+            traits_text = st.text_area("他／她的特質與反差（必填）", value=cur.get("traits_text", ""), height=95)
+            memories_text = st.text_area("難忘回憶（必填）", value=cur.get("memories_text", ""), height=110)
+            heartfelt_message = st.text_area("心底的話（必填）", value=cur.get("heartfelt_message", ""), height=95)
+        scene_text = mood_arc = instruments_hint = ""
+    else:
+        genre_list = list(BGM_GENRE_MAP.keys()) + list(GENRE_MAP.keys())
+        default_genre = cur.get("genre") if cur.get("genre") in genre_list else genre_list[0]
+        with col_left:
+            genre = st.selectbox("配樂曲風（前 6 項為 BGM 專屬，其餘會自動去人聲）", genre_list, index=genre_list.index(default_genre))
+            scene_text = st.text_area("使用場景與畫面（必填）", value=cur.get("scene_text", ""),
+                                      placeholder="例：深夜寫程式、海邊 Vlog 開場、產品簡報過場", height=110)
+        with col_right:
+            mood_arc = st.text_area("情緒與能量曲線", value=cur.get("mood_arc", ""),
+                                    placeholder="例：前 20 秒安靜鋪陳，中段輕快推進，尾聲漸弱", height=110)
+            instruments_hint = st.text_area("偏好或避開的樂器（選填）", value=cur.get("instruments_hint", ""),
+                                            placeholder="例：溫暖電鋼琴與柔和弦樂，不要刺耳合成器", height=95)
+        recipient_role = recipient_name = occasion = traits_text = memories_text = heartfelt_message = ""
+        vocal_gender = "男聲"
+
+    dc = cur.get("delivery_config") or {}
+    c1, c2 = st.columns(2)
+    with c1:
+        duration = st.slider("目標長度（秒）", 30, 300, int(dc.get("target_duration_sec", 120)), step=10)
+    with c2:
+        proj_tag = st.text_input("專案資料夾名稱（留空自動以時間命名）",
+                                 value=Path(st.session_state["project_path"]).name if st.session_state.get("project_path") else "")
+
+    if st.button("✔ 儲存問卷（brief.json）", type="primary"):
         try:
             brief = SongBrief(
-                **{k: ans[k] for k in ["recipient_role", "recipient_name", "occasion", "genre", "vocal_gender",
-                                       "traits_text", "memories_text", "heartfelt_message"]},
-                delivery_config=DeliveryConfig(engines=ans["engines"] or ["ace_step"], voice_mode=ans["voice_mode"],
-                                               num_candidates=ans["num_candidates"],
-                                               target_duration_sec=ans["target_duration_sec"]),
+                mode=mode,
+                recipient_role=recipient_role,
+                recipient_name=recipient_name,
+                occasion=occasion,
+                genre=genre,
+                vocal_gender=vocal_gender,
+                traits_text=traits_text,
+                memories_text=memories_text,
+                heartfelt_message=heartfelt_message,
+                scene_text=scene_text,
+                mood_arc=mood_arc,
+                instruments_hint=instruments_hint,
+                delivery_config=DeliveryConfig(target_duration_sec=duration),
             )
         except ValidationError as e:
-            st.error(f"還有欄位沒填：{e}")
-            st.stop()
-        project_path = PROJECTS_DIR / f"{brief.project_id}_{brief.recipient_name}"
-        project_path.mkdir(parents=True, exist_ok=True)
-        (project_path / "brief.json").write_text(brief.model_dump_json(indent=2), encoding="utf-8")
-        st.session_state.project_path = str(project_path)
-        st.session_state.lyrics = None
-        st.session_state.step = 9
-        st.rerun()
-
-col1, col2 = st.columns(2)
-with col1:
-    if step > 1 and st.button("← 返回"):
-        st.session_state.step -= 1
-        st.rerun()
-with col2:
-    if step < SPEC["total_steps"] and st.button("下一步 →", type="primary"):
-        if step in REQUIRED and not ans[REQUIRED[step]].strip():
-            st.warning("這一步還沒填喔")
+            st.error(f"欄位驗證未通過：{e}")
         else:
-            st.session_state.step += 1
-            st.rerun()
+            folder_name = proj_tag.strip() or f"{brief.project_id}_{'bgm' if mode == 'instrumental' else brief.recipient_name}"
+            project_path = PROJECTS_DIR / folder_name
+            project_path.mkdir(parents=True, exist_ok=True)
+            (project_path / "brief.json").write_text(brief.model_dump_json(indent=2), encoding="utf-8")
+            st.session_state.brief = brief.model_dump()
+            st.session_state.project_path = str(project_path)
+            st.success(f"已儲存至 `{project_path.relative_to(ROOT)}`！請切換到「2️⃣ 寫詞與微調」分頁。")
+
+
+# ── Tab 2：寫詞與微調 ──
+with tab_edit:
+    if not st.session_state.get("brief"):
+        st.info("請先在「1️⃣ 需求問卷」建立企劃，或從左側載入既有專案。")
+    else:
+        brief = SongBrief.model_validate(st.session_state.brief)
+        project_path = Path(st.session_state.project_path)
+
+        providers = ["claude_code", "gemini_cli", "antigravity", "manual"]
+        def_prov = CONFIG.get("llm", {}).get("provider", "claude_code")
+        provider = st.radio(
+            "選擇產出方式（走已訂閱 CLI 或手動貼上，不需額外 API Key）",
+            providers,
+            index=providers.index(def_prov) if def_prov in providers else 0,
+            horizontal=True,
+        )
+
+        if provider == "manual":
+            st.caption("步驟 A：複製這段提示詞貼給任何 AI（ChatGPT / Claude / Gemini）")
+            st.code(build_lyrics_prompt(brief), language="text")
+            pasted = st.text_area("步驟 B：貼回 AI 回覆的 JSON", height=160)
+            if st.button("解析 JSON") and pasted.strip():
+                try:
+                    st.session_state.lyrics = parse_lyrics_json(pasted).model_dump()
+                    st.success("解析成功！可在下方直接微調。")
+                except (ValueError, ValidationError) as e:
+                    st.error(f"解析失敗：{e}")
+        else:
+            if st.button(f"▶ 呼叫 {provider} 產出{'純配樂結構' if brief.mode == 'instrumental' else '歌詞與風格'}", type="primary"):
+                with st.spinner("生成中…"):
+                    try:
+                        st.session_state.lyrics = generate_lyrics(brief, provider).model_dump()
+                        st.success("產出完成！請在下方審核與微調。")
+                    except Exception as e:
+                        st.error(str(e))
+
+        lyr = st.session_state.get("lyrics")
+        if lyr:
+            st.divider()
+            c1, c2 = st.columns([3, 1])
+            with c1:
+                lyr["title"] = st.text_input("曲名 / 歌名", lyr["title"])
+            with c2:
+                lyr["bpm"] = st.number_input("BPM", 50, 200, int(lyr["bpm"]))
+            lyr["style_prompt"] = st.text_area("Style Prompt（英文 tags）", lyr["style_prompt"], height=90)
+            lyr["lyrics"] = st.text_area(
+                "純配樂段落結構" if brief.mode == "instrumental" else "歌詞（可直接修改）",
+                lyr["lyrics"],
+                height=340,
+            )
+
+            try:
+                lyr_obj = SongLyrics(**lyr)
+                warns = lint_lyrics(brief, lyr_obj)
+                if warns:
+                    st.warning("格式檢查提醒（不阻斷儲存）：\n" + "\n".join(f"- {w}" for w in warns))
+            except ValidationError as e:
+                st.error(f"格式錯誤：{e}")
+                lyr_obj = None
+
+            if lyr_obj and st.button("✔ 儲存定稿並產出閉源貼上包", type="primary"):
+                (project_path / "lyrics.json").write_text(lyr_obj.model_dump_json(indent=2), encoding="utf-8")
+                export_all(brief, lyr_obj, project_path / "export")
+                st.session_state.lyrics = lyr_obj.model_dump()
+                st.success("已存成 `lyrics.json` 並更新 `export/`！請切換到「3️⃣ 閉源一鍵複製 / 本機執行」。")
+
+
+# ── Tab 3：閉源一鍵複製 / 本機執行 ──
+with tab_export:
+    if not (st.session_state.get("brief") and st.session_state.get("lyrics")):
+        st.info("請先完成「2️⃣ 寫詞與微調」或從左側載入已有 `lyrics.json` 的專案。")
+    else:
+        brief = SongBrief.model_validate(st.session_state.brief)
+        lyr = SongLyrics.model_validate(st.session_state.lyrics)
+        project_path = Path(st.session_state.project_path)
+        rel_proj = project_path.relative_to(ROOT) if project_path.is_relative_to(ROOT) else project_path
+
+        t_suno, t_minimax, t_lyria = st.tabs(["🔥 Suno（推薦寫歌）", "🎹 MiniMax Music", "✨ Gemini Lyria"])
+
+        with t_suno:
+            s = export_suno(brief, lyr)
+            st.info(s["mode_hint"])
+            st.markdown("**Title**")
+            st.code(s["title"], language="text")
+            st.markdown("**Styles（右上角一鍵複製）**")
+            st.code(s["styles"], language="text")
+            if brief.mode == "vocal":
+                st.markdown("**Lyrics（右上角一鍵複製）**")
+                st.code(s["lyrics"], language="text")
+
+        with t_minimax:
+            m = export_minimax(brief, lyr)
+            st.info(m["mode_hint"])
+            st.markdown("**Style / Caption（三段式）**")
+            st.code(m["styles"], language="text")
+            st.markdown("**Lyrics（已移除段落編號）**")
+            st.code(m["lyrics"], language="text")
+
+        with t_lyria:
+            g_out = export_lyria(brief, lyr)
+            st.info(g_out["mode_hint"])
+            st.markdown("**完整貼上指令（直接貼給 Gemini App）**")
+            st.code(g_out["prompt"], language="text")
+
+        st.divider()
+        with st.expander("🖥️ 改用本機免費開源生成，或把閉源下載的音檔拉回來混音／換聲"):
+            st.markdown("**1. 用本機開源模型免費生成（特別適合純背景音樂 BGM）：**")
+            st.code(f'python run.py "{rel_proj}" --engines ace_step', language="powershell")
+            st.code(f'python run.py "{rel_proj}" --engines comfyui_minimax', language="powershell")
+            st.markdown("**2. 把閉源網頁下載的原型歌匯入本機做混音或換成自己的聲音：**")
+            st.code(
+                f'python run.py "{rel_proj}" --import-audio "<下載的音檔路徑>" --import-label suno --voice seed_vc',
+                language="powershell",
+            )

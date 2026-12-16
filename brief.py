@@ -1,9 +1,10 @@
-"""不用畫面的問卷流程：brief.md → 寫詞 → lyrics.md（你改）→ lyrics.json。
+"""不用畫面的問卷流程：brief.md → 寫詞/BGM規劃 → lyrics.md（你改）→ lyrics.json → export 閉源貼上包。
 
 用法：
-  python brief.py lyrics projects/<資料夾>                     # 讀 brief.md，寫詞，產出 lyrics.md
+  python brief.py lyrics projects/<資料夾>                     # 讀 brief.md，寫詞或純配樂規劃，產出 lyrics.md
   python brief.py lyrics projects/<資料夾> --provider manual   # 產出 prompt.md；AI 回覆存成 reply.txt 再跑一次
-  python brief.py approve projects/<資料夾>                    # 你改完 lyrics.md 後，確認存成 lyrics.json
+  python brief.py approve projects/<資料夾>                    # 改完 lyrics.md 後確認存成 lyrics.json（並產出 export/）
+  python brief.py export projects/<資料夾>                     # 匯出 Suno / MiniMax / Lyria 專屬貼上包到 export/
 """
 import argparse
 import re
@@ -12,8 +13,9 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from core.exporters import EXPORT_TARGETS, export_all
 from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, lint_lyrics, parse_lyrics_json
-from core.schema import GENRE_MAP, DeliveryConfig, SongBrief, SongLyrics
+from core.schema import ALL_GENRES, DeliveryConfig, SongBrief, SongLyrics
 
 SECTION = re.compile(r"^##[^\n]*[（(](\w+)[）)][ \t]*\n(.*?)(?=^##[^#]|\Z)", re.M | re.S)
 CONFIG_KEYS = ("engines", "voice_mode", "num_candidates", "target_duration_sec")
@@ -27,8 +29,8 @@ def read_md_sections(text: str) -> dict[str, str]:
 
 def brief_from_md(text: str) -> SongBrief:
     s = {k: v for k, v in read_md_sections(text).items() if v}  # 空白欄位交給 pydantic 報缺或用預設值
-    if s.get("genre") not in GENRE_MAP:
-        raise ValueError(f"曲風「{s.get('genre', '')}」不在清單內，請填其中之一：{'、'.join(GENRE_MAP)}")
+    if s.get("genre") not in ALL_GENRES:
+        raise ValueError(f"曲風「{s.get('genre', '')}」不在清單內，請填其中之一：{'、'.join(ALL_GENRES)}")
     cfg = {k: s.pop(k) for k in CONFIG_KEYS if k in s}
     if "engines" in cfg:
         cfg["engines"] = [e.strip() for e in cfg["engines"].split(",") if e.strip()]
@@ -73,23 +75,42 @@ def cmd_approve(project: Path) -> None:
             for w in warns:
                 print(f"  - {w}")
     (project / "lyrics.json").write_text(lyr.model_dump_json(indent=2), encoding="utf-8")
-    print(f"✔ 已存成 lyrics.json，接著執行：python run.py \"{project}\"")
-    if brief is not None and "lyria_import" in brief.delivery_config.engines:
-        print("Lyria：到 Gemini app「建立音樂」貼上歌名、Style Prompt、歌詞，下載後 python run.py <資料夾> --import-lyria <檔案>")
+    print(f"✔ 已存成 lyrics.json")
+    if brief is not None:
+        written = export_all(brief, lyr, project / "export")
+        print(f"✔ 已產出閉源貼上包：{', '.join(p.name for p in written.values())}（位於 {project / 'export'}）")
+    print(f"  → 閉源生成：直接複製 export/ 內的提示詞貼到 Suno / MiniMax / Lyria")
+    print(f"  → 本機生成：執行 python run.py \"{project}\"")
+
+
+def cmd_export(project: Path, targets: list[str]) -> None:
+    brief = SongBrief.model_validate_json((project / "brief.json").read_text(encoding="utf-8"))
+    lyr = SongLyrics.model_validate_json((project / "lyrics.json").read_text(encoding="utf-8"))
+    written = export_all(brief, lyr, project / "export", targets=targets)
+    print(f"✔ 已匯出 {len(written)} 份閉源提示詞包到 {project / 'export'}：")
+    for name, path in written.items():
+        print(f"  - {name}: {path}")
 
 
 def main() -> None:
     cfg_file = Path("config.yaml")
     cfg = yaml.safe_load(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["lyrics", "approve"])
+    ap.add_argument("cmd", choices=["lyrics", "approve", "export"])
     ap.add_argument("project", type=Path)
     ap.add_argument("--provider", choices=["claude_code", "gemini_cli", "antigravity", "manual"],
                     default=(cfg or {}).get("llm", {}).get("provider", "claude_code"))
+    ap.add_argument("--targets", nargs="+", choices=list(EXPORT_TARGETS), default=list(EXPORT_TARGETS),
+                    help="export 指令的目標平台（預設全部：suno minimax lyria）")
     ap.add_argument("--force", action="store_true", help="覆寫已存在的 lyrics.md")
     a = ap.parse_args()
     try:
-        cmd_lyrics(a.project, a.provider, a.force) if a.cmd == "lyrics" else cmd_approve(a.project)
+        if a.cmd == "lyrics":
+            cmd_lyrics(a.project, a.provider, a.force)
+        elif a.cmd == "approve":
+            cmd_approve(a.project)
+        else:
+            cmd_export(a.project, a.targets)
     except (ValueError, ValidationError, FileNotFoundError, RuntimeError) as e:
         raise SystemExit(f"✘ {e}")
 

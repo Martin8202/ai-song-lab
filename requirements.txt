@@ -1,14 +1,7 @@
-# 問卷 App + CLI
+# 核心輕量依賴：寫詞、純配樂規劃、閉源格式轉譯（Suno / MiniMax / Lyria）與 Streamlit 面板
+# 不需要 GPU 或 PyTorch，任何筆電都能直接安裝使用。
 streamlit>=1.38.0
 pydantic>=2.7.0
 PyYAML>=6.0.1
 
-# 作曲（ACE-Step via diffusers）與拆軌。torch 請依 CUDA 版本另外安裝：
-#   pip install torch --index-url https://download.pytorch.org/whl/cu128
-diffusers>=0.39.0
-transformers
-accelerate
-soundfile
-demucs
-
-# JAM / Seed-VC / Applio 各自有衝突的依賴，請各自 clone 到獨立資料夾與 venv（見 docs/SETUP.md）
+# 若要在本機顯卡跑開源作曲（ACE-Step）或 Demucs 拆軌混音，請額外安裝 requirements-gpu.txt

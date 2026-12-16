@@ -3,6 +3,7 @@
 用法：
   python run.py projects/<專案資料夾>                         # 依 brief.json 設定的引擎與換聲模式
   python run.py projects/<專案> --engines ace_step jam --voice seed_vc
+  python run.py projects/<專案> --import-audio ~/Downloads/suno.mp3 --import-label suno --voice seed_vc
   python run.py projects/<專案> --import-lyria ~/Downloads/song.mp3 --voice none
   python run.py projects/<專案> --voice-only                  # 不重新作曲，只對 raw/ 既有檔案換聲
   python run.py projects/<專案> --voice-only --voice none --enhance-mix  # 原唱經 Demucs 拆軌精修混音
@@ -54,7 +55,9 @@ def main() -> None:
     ap.add_argument("--seed", type=int, help="覆寫 ACE-Step 隨機種子起點（未填則隨機）")
     ap.add_argument("--cpu-offload", action=argparse.BooleanOptionalAction, default=None,
                     help="覆寫 ACE-Step cpu_offload（--cpu-offload / --no-cpu-offload）")
-    ap.add_argument("--import-lyria", type=Path, help="Gemini app 下載的 Lyria 音檔")
+    ap.add_argument("--import-audio", type=Path, help="匯入外部閉源模型（Suno / MiniMax / Lyria 等）下載的音檔（不跑本機作曲）")
+    ap.add_argument("--import-label", default="closed", help="搭配 --import-audio 的來源標籤（例：suno、minimax、lyria）")
+    ap.add_argument("--import-lyria", type=Path, help="（向後相容）Gemini app 下載的 Lyria 音檔")
     ap.add_argument("--voice", choices=["none", "seed_vc", "rvc"])
     ap.add_argument("--shift", type=int, help="手動指定移調半音數（預設依男女聲自動判斷）")
     ap.add_argument("--voice-only", action="store_true")
@@ -80,13 +83,18 @@ def main() -> None:
     if a.voice_only:
         raws = sorted(p for p in raw_dir.iterdir() if p.suffix.lower() in {".wav", ".mp3", ".m4a", ".flac"})
     else:
-        engines = a.engines if a.engines is not None else [e for e in brief.delivery_config.engines if e != "lyria_import"]
-        for e in engines:
-            print(f"▶ 作曲：{e}")
-            eng_cfg = apply_ace_cli_overrides(cfg["engines"].get(e, {}), a) if e in ("ace_step", "comfyui_ace", "comfyui_minimax") else cfg["engines"][e]
-            raws += getattr(music_engine, e)(brief, lyr, raw_dir, eng_cfg)
+        if a.import_audio:
+            raws += music_engine.import_audio(a.import_audio, raw_dir, label=a.import_label)
         if a.import_lyria:
             raws += music_engine.lyria_import(a.import_lyria, raw_dir)
+        # 若只指定 --import-audio 且未額外指定 --engines，則不重複跑本機作曲
+        run_local = a.engines is not None or not a.import_audio
+        if run_local:
+            engines = a.engines if a.engines is not None else [e for e in brief.delivery_config.engines if e != "lyria_import"]
+            for e in engines:
+                print(f"▶ 作曲：{e}")
+                eng_cfg = apply_ace_cli_overrides(cfg["engines"].get(e, {}), a) if e in ("ace_step", "comfyui_ace", "comfyui_minimax") else cfg["engines"][e]
+                raws += getattr(music_engine, e)(brief, lyr, raw_dir, eng_cfg)
     if not raws:
         raise SystemExit("沒有任何原始音檔可處理")
 

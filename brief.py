@@ -98,7 +98,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["lyrics", "approve", "export"])
     ap.add_argument("project", type=Path)
-    ap.add_argument("--provider", choices=["claude_code", "gemini_cli", "antigravity", "manual"],
+    ap.add_argument("--provider", choices=["claude_code", "antigravity", "manual"],
                     default=(cfg or {}).get("llm", {}).get("provider", "claude_code"))
     ap.add_argument("--targets", nargs="+", choices=list(EXPORT_TARGETS), default=list(EXPORT_TARGETS),
                     help="export 指令的目標平台（預設全部：suno minimax lyria）")

@@ -21,7 +21,7 @@
 
 - **問卷驅動寫詞／純配樂規劃與審核（`brief.py` + `app/main.py`）**
   - 支援雙模式：**唱歌（`vocal`）** 與 **純背景音樂（`instrumental`／BGM）**；提供 Markdown 問卷範本（`docs/brief_template.md`、`docs/bgm_brief_template.md`）與輕量 Streamlit 工作台（`app/main.py`）。
-  - 自動呼叫 `claude_code`、`antigravity`、`gemini_cli`（或 `manual` 手動貼上）產出帶段落標籤的歌詞／編曲結構與英文 Style Prompt；內建 12 種歌曲曲風（`GENRE_MAP`）＋ 6 種純配樂曲風（`BGM_GENRE_MAP`）與格式 Linter。
+  - 自動呼叫 `claude_code`、`antigravity`（或 `manual` 手動貼上）產出帶段落標籤的歌詞／編曲結構與英文 Style Prompt；內建 12 種歌曲曲風（`GENRE_MAP`）＋ 6 種純配樂曲風（`BGM_GENRE_MAP`）與格式 Linter。
   - **閉源一鍵匯出（`core/exporters.py` + `brief.py export`）**：定稿後自動編譯成 **Suno Custom**、**MiniMax Music**、**Gemini Lyria** 三份專屬貼上包（網頁面板自帶一鍵複製按鈕）。
 - **多引擎本機作曲與閉源音檔匯入（`run.py` + `core/music_engine.py`）**
   - 保留完整本機開源生成：`ace_step`（`draft`／`studio`）、`comfyui_ace`（XL SFT + 4B LM）、`comfyui_minimax`（MiniMax Music 3 + 8B LLM）、`jam`。
@@ -125,7 +125,7 @@ streamlit run app\main.py
 # 2B. 或用 CLI 流程（唱歌用 brief_template.md；純配樂用 bgm_brief_template.md）
 mkdir projects\my_song
 copy docs\brief_template.md projects\my_song\brief.md
-python brief.py lyrics  projects\my_song --provider claude_code   # 或 antigravity / gemini_cli / manual
+python brief.py lyrics  projects\my_song --provider claude_code   # 或 antigravity / manual
 python brief.py approve projects\my_song                          # 存成 lyrics.json 並自動產出 export/
 python brief.py export  projects\my_song                          # 重新匯出 Suno / MiniMax / Lyria 貼上包
 ```
@@ -141,6 +141,18 @@ python run.py projects\my_song --voice-only --shift -2            # 不重新作
 ```
 
 換電腦建置時，可將 [`docs/NEW_MACHINE_PROMPT.md`](docs/NEW_MACHINE_PROMPT.md) 直接貼給 AI coding agent 照步驟還原環境。
+
+### 寫詞 AI 設定說明（不需額外 API Key）
+
+本工具產出歌詞與風格 Prompt 時，**消耗的是你已訂閱的本機 AI CLI 額度**（或完全免費的 `manual` 手動模式）：
+
+| 模式 | 需要安裝的指令 | 說明 |
+|---|---|---|
+| `manual`（最簡單） | **免安裝** | 複製工具產出的提示詞貼給任何聊天網頁（ChatGPT／Claude／Gemini），再把回傳的 JSON 貼回解析即可。 |
+| `claude_code` | `claude` | 先安裝並登入 Claude Code CLI（憑證過期時執行 `claude auth login`），透過 `claude -p`（stdin）呼叫。 |
+| `antigravity` | `agy` | 先安裝並登入 Antigravity CLI，透過 `agy --disable-slash-commands --effort medium -p` 呼叫。 |
+
+可在 `config.yaml` 的 `llm.provider` 設定預設值；Streamlit 面板也會自動偵測本機已安裝的 CLI 並標示狀態。
 
 ---
 

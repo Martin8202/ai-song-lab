@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from core.exporters import export_all, export_lyria, export_minimax, export_suno
-from core.lyrics_engine import build_lyrics_prompt, generate_lyrics, lint_lyrics, parse_lyrics_json
+from core.lyrics_engine import available_providers, build_lyrics_prompt, generate_lyrics, lint_lyrics, parse_lyrics_json
 from core.schema import BGM_GENRE_MAP, GENRE_MAP, DeliveryConfig, SongBrief, SongLyrics
 
 PROJECTS_DIR = ROOT / "projects"
@@ -161,12 +161,16 @@ with tab_edit:
         brief = SongBrief.model_validate(st.session_state.brief)
         project_path = Path(st.session_state.project_path)
 
-        providers = ["claude_code", "gemini_cli", "antigravity", "manual"]
+        avail = available_providers()
+        providers = ["claude_code", "antigravity", "manual"]
         def_prov = CONFIG.get("llm", {}).get("provider", "claude_code")
+        if def_prov != "manual" and not avail.get(def_prov, False):
+            def_prov = next((p for p in ("claude_code", "antigravity") if avail.get(p)), "manual")
         provider = st.radio(
             "選擇產出方式（走已訂閱 CLI 或手動貼上，不需額外 API Key）",
             providers,
             index=providers.index(def_prov) if def_prov in providers else 0,
+            format_func=lambda p: f"{p}（免安裝）" if p == "manual" else f"{p}（{'已安裝' if avail.get(p) else '未安裝'}）",
             horizontal=True,
         )
 

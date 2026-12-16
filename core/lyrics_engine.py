@@ -12,9 +12,13 @@ from core.schema import LANGUAGE_TAG, VOCAL_TAG, SongBrief, SongLyrics, get_genr
 
 CLI_COMMANDS = {
     "claude_code": ["claude", "-p"],
-    "gemini_cli": ["gemini", "-p"],
-    "antigravity": ["agy", "-p"],  # shortcut: 未實測輸出格式，第一次跑確認只回 JSON
+    "antigravity": ["agy", "--disable-slash-commands", "--effort", "medium", "-p"],
 }
+
+
+def available_providers() -> dict[str, bool]:
+    """回傳本機各 AI CLI 是否已安裝（不消耗任何額度）。"""
+    return {name: shutil.which(cmd[0]) is not None for name, cmd in CLI_COMMANDS.items()}
 
 
 _VOCAL_TAG_RE = re.compile(r"\b(vocal|vocals|singer|rap|sung|hook|harmonies|singing|chorus)\b", re.I)
@@ -239,11 +243,18 @@ def generate_lyrics(brief: SongBrief, provider: str, timeout: int = 300) -> Song
     if provider not in CLI_COMMANDS:
         raise ValueError(f"provider={provider} 不支援自動呼叫；請用 manual 模式貼回結果")
     cmd = CLI_COMMANDS[provider]
-    exe = shutil.which(cmd[0])  # Windows 上會解析到 claude.cmd / gemini.cmd
+    exe = shutil.which(cmd[0])  # Windows 上會解析到 .exe / .cmd
     if not exe:
-        raise FileNotFoundError(f"找不到 `{cmd[0]}` 指令，請先安裝並登入對應 CLI")
-    out = subprocess.run([exe, *cmd[1:], build_lyrics_prompt(brief)],
-                         capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+        raise FileNotFoundError(f"找不到 `{cmd[0]}` 指令，請先安裝並登入對應 CLI（或改用 manual 手動貼上）")
+    prompt = build_lyrics_prompt(brief)
+    if provider == "claude_code":
+        # claude -p 走 stdin 傳入長 prompt，避免 Windows 命令列換行／長度問題
+        out = subprocess.run([exe, *cmd[1:]], input=prompt,
+                             capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    else:
+        out = subprocess.run([exe, *cmd[1:], prompt], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     if out.returncode != 0:
-        raise RuntimeError(f"{cmd[0]} 執行失敗：{out.stderr.strip()[:500]}")
+        detail = (out.stderr.strip() or out.stdout.strip() or f"exit code {out.returncode}")[:500]
+        raise RuntimeError(f"{cmd[0]} 執行失敗：{detail}")
     return parse_lyrics_json(out.stdout)

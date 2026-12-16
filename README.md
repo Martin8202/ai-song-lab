@@ -86,9 +86,9 @@ lyrics.json（定稿歌詞 + 英文 Style Prompt + BPM）
 
 | 模型 | 類型 | 執行方式 | 實測表現與優缺點 |
 |---|---|---|---|
-| **Suno** | 閉源商業 | 網頁版（Custom 模式） | **聽感第一**。旋律抓耳度、副歌推進感與流行人聲自然度明顯領先；缺點是無官方公開 API、免費方案下載額度為 0，需付費才能下載音檔或商用。 |
-| **MiniMax Music 3** | 開放權重 | 本機 ComfyUI API（免費） | **聽感第二（開源／開放權重組表現最佳）**。8B 結構規劃對中文咬字與華語流行語感掌握佳，本機可無限制輸出無損檔；但副歌記憶點與編曲細膩度仍略遜 Suno。 |
-| **Google Lyria** | 閉源商業 | Gemini App 手動匯入 | **聽感第三**。音色與編曲乾淨、不需額外音樂訂閱（走既有 Gemini 額度）；但中文流行歌曲的抓耳度不及 Suno 與 MiniMax，且單次生成有長度限制、需手動匯入。 |
+| **[Suno](https://suno.com/)** | 閉源商業 | 網頁版（Custom 模式） | **聽感第一**。旋律抓耳度、副歌推進感與流行人聲自然度明顯領先；缺點是無官方公開 API、免費方案下載額度為 0，需付費才能下載音檔或商用。 |
+| **[MiniMax Music](https://www.minimax.io/audio)** | 開放權重／商業 | 本機 ComfyUI（免費）或網頁／API | **聽感第二（開源／開放權重組表現最佳）**。8B 結構規劃對中文咬字與華語流行語感掌握佳，本機可無限制輸出無損檔；但副歌記憶點與編曲細膩度仍略遜 Suno。 |
+| **[Google Lyria（Gemini）](https://gemini.google.com/)** | 閉源商業 | Gemini App／網頁手動匯入 | **聽感第三**。音色與編曲乾淨、不需額外音樂訂閱（走既有 Gemini 額度）；但中文流行歌曲的抓耳度不及 Suno 與 MiniMax，且單次生成有長度限制、需手動匯入。 |
 | **ACE-Step 1.5** | 開源（MIT） | 本機 diffusers / ComfyUI | **速度最快、最省資源的本機基準**（XL turbo 18 秒出 210 秒整首歌，XL SFT + 4B LM 質感有提升）。做純配樂或草稿堪用，但人聲流行歌曲的旋律吸引力明顯落後閉源。 |
 
 ### 2. 本機硬體效能實測（RTX 5060 Ti 16GB、RAM 32GB）
@@ -153,6 +153,12 @@ python run.py projects\my_song --voice-only --shift -2            # 不重新作
 | `antigravity` | `agy` | 先安裝並登入 Antigravity CLI，透過 `agy --disable-slash-commands --effort medium -p` 呼叫。 |
 
 可在 `config.yaml` 的 `llm.provider` 設定預設值；Streamlit 面板也會自動偵測本機已安裝的 CLI 並標示狀態。
+
+### 閉源音樂生成網站（匯出貼上目標）
+
+- **Suno（推薦寫歌）**：https://suno.com/ （Create → 打開 Custom 模式貼上 Title、Styles、Lyrics）
+- **MiniMax Audio / Music**：https://www.minimax.io/audio
+- **Google Gemini（Lyria）**：https://gemini.google.com/
 
 ---
 

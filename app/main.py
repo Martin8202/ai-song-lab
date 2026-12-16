@@ -238,6 +238,7 @@ with tab_export:
 
         with t_suno:
             s = export_suno(brief, lyr)
+            st.link_button("↗ 開啟 Suno 網站（suno.com）", "https://suno.com/")
             st.info(s["mode_hint"])
             st.markdown("**Title**")
             st.code(s["title"], language="text")
@@ -249,6 +250,7 @@ with tab_export:
 
         with t_minimax:
             m = export_minimax(brief, lyr)
+            st.link_button("↗ 開啟 MiniMax Audio 網站（minimax.io/audio）", "https://www.minimax.io/audio")
             st.info(m["mode_hint"])
             st.markdown("**Style / Caption（三段式）**")
             st.code(m["styles"], language="text")
@@ -257,6 +259,7 @@ with tab_export:
 
         with t_lyria:
             g_out = export_lyria(brief, lyr)
+            st.link_button("↗ 開啟 Google Gemini 網站（gemini.google.com）", "https://gemini.google.com/")
             st.info(g_out["mode_hint"])
             st.markdown("**完整貼上指令（直接貼給 Gemini App）**")
             st.code(g_out["prompt"], language="text")
